@@ -17,6 +17,7 @@
 //   stop        17. a session that only read is blocked   18. a code edit with no command after it ends
 //               19. `git status` counts as a check   20. a docs-only edit is blocked   21. stop_hook_active loops   26. an edit a hook denied counts as an edit
 //               29. a stale contract blocks a session that changed nothing   30. a subagent's edit is not counted
+//               31. the contract is looked up in the cwd's repository, not the edited one   32. same, reversed
 //               27. code edited without the untangle pass ends   28. two missing steps cost two blocks
 //               22. a failing fresh.sh with a contract lets the session end
 //   settings    23. apply is not idempotent   24. Orca's hooks or other keys are lost   25. old harness hooks survive
@@ -190,6 +191,23 @@ test("stop blocks only an unverified code edit, once (17-22)", () => {
 	mkdirSync(join(main.replace(/\.jsonl$/, ""), "subagents"), { recursive: true });
 	writeFileSync(join(main.replace(/\.jsonl$/, ""), "subagents", "agent-x.jsonl"), line(["Edit", { file_path: join(kit, "a.js") }]));
 	assert.match(run("stop", { cwd: kit, transcript_path: main })?.reason ?? "", /feature login/);
+});
+
+test("Railly's contract is the one of the edited repository, not of the session's cwd (31, 32)", () => {
+	// Seen live: a session in ~/repos/dentito edited the worktree ~/wt/tablas-data-table, whose contract
+	// existed, and was blocked 20+ times for "contract.md does not exist" in the main checkout.
+	const main = repo({ ".agents/harness.md": "x", ".agents/verify/fresh.sh": "exit 0\n" });
+	const wt = repo({ ".agents/harness.md": "x", ".agents/verify/fresh.sh": "echo 'feature tablas: no observation' >&2; exit 1\n", ".agents/verify/contract.md": "# c\n" });
+	const done = (file) => transcript(main, ["Write", { file_path: file }], ["Skill", { skill: "untangle-codebase" }], ["Bash", { command: "pnpm test" }]);
+	const r = run("stop", { cwd: main, transcript_path: done(join(wt, "src/t.tsx")) });
+	assert.match(r?.reason ?? "", /feature tablas/);
+	assert.doesNotMatch(r.reason, /does not exist/);
+	writeFileSync(join(wt, ".agents/verify/fresh.sh"), "exit 0\n");
+	assert.equal(run("stop", { cwd: main, transcript_path: done(join(wt, "src/t.tsx")) }), null);
+	// The other way: the cwd's repository has a contract, the edited worktree has none.
+	writeFileSync(join(main, ".agents/verify/contract.md"), "# c\n");
+	const bare = repo({ ".agents/harness.md": "x", ".agents/verify/fresh.sh": "exit 0\n" });
+	assert.match(run("stop", { cwd: main, transcript_path: done(join(bare, "a.js")) })?.reason ?? "", new RegExp(`${bare}/\\.agents/verify/contract\\.md does not exist`));
 });
 
 test("settings: idempotent, keeps foreign hooks and keys, replaces old harness hooks (23-25)", () => {

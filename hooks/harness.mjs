@@ -28,7 +28,12 @@ const nearestDir = (p) => {
 	while (d !== "/" && !existsSync(d)) d = dirname(d);
 	return statSync(d).isDirectory() ? d : dirname(d);
 };
-const rootOf = (p) => git(nearestDir(p), "rev-parse", "--show-toplevel");
+const roots = new Map();
+const rootOf = (p) => {
+	const d = nearestDir(p);
+	if (!roots.has(d)) roots.set(d, git(d, "rev-parse", "--show-toplevel"));
+	return roots.get(d);
+};
 const out = (event, extra) => process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: event, ...extra } })}\n`);
 const deny = (reason) => out("PreToolUse", { permissionDecision: "deny", permissionDecisionReason: reason });
 
@@ -52,7 +57,8 @@ export function toolUses(transcript) {
 const EDIT_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 const DOC = /\.(?:md|mdx|txt|rst)$/i;
 const isEdit = (u) => EDIT_TOOLS.has(u.name);
-const isCodeEdit = (u) => isEdit(u) && typeof (u.input.file_path ?? u.input.notebook_path) === "string" && !DOC.test(u.input.file_path ?? u.input.notebook_path);
+const editPath = (u) => u.input.file_path ?? u.input.notebook_path;
+const isCodeEdit = (u) => isEdit(u) && typeof editPath(u) === "string" && !DOC.test(editPath(u));
 
 // ---- session: the workflow, the repository's binding, Railly's knowledge root, locked skills.
 function session(input) {
@@ -206,7 +212,7 @@ function pre(input) {
 	const i = input.tool_input ?? {};
 	const cwd = input.cwd || process.cwd();
 	const editing = EDIT_TOOLS.has(t);
-	const files = t === "Bash" ? bashWrites(i.command, cwd) : editing && typeof (i.file_path ?? i.notebook_path) === "string" ? [resolve(cwd, i.file_path ?? i.notebook_path)] : [];
+	const files = t === "Bash" ? bashWrites(i.command, cwd) : editing && typeof editPath({ input: i }) === "string" ? [resolve(cwd, editPath({ input: i }))] : [];
 	if (!files.length) return;
 	if (editing) {
 		const f = files[0];
@@ -248,21 +254,28 @@ export function unverifiedEdit(transcript) {
 
 // Every reason the session may not end yet, joined, so one block covers them all.
 // `delegated` is the subagents' transcripts: an implementer subagent's edits are this session's change.
-// A Railly contract is checked only when the session changed something: a contract left from earlier
-// work must not trap a session that only read, or worked outside the repository.
-export function stopReason(input, root, transcript, runFresh, delegated = "") {
+// A Railly contract is checked in the repository of each edited file, not of the session's cwd: a
+// session sitting in the main checkout edits a worktree under ~/wt/, whose contract is the one that
+// counts. A repository the session did not edit is never checked, so a contract left from earlier
+// work does not trap a session that only read.
+export function stopReason(input, transcript, runFresh, delegated = "") {
 	if (input.stop_hook_active) return null;
 	const why = [];
-	const kit = root && join(root, ".agents", "verify");
-	const railly = kit && existsSync(join(kit, "fresh.sh"));
-	const edited = toolUses(transcript).some(isEdit) || toolUses(delegated).some(isEdit);
-	if (on("VERIFY") && railly && edited && existsSync(join(kit, "contract.md"))) {
-		const r = runFresh(kit);
-		if (r.status !== 0)
-			why.push(`verify-before-done: ${(r.stderr || r.stdout || "").trim() || `fresh.sh exited ${r.status}`}\nRun \`bash .agents/verify/observe.sh <feature>\` for each contract feature not observed on this tree, or name the gap and why; do not claim done.`);
-	} else if (on("VERIFY") && railly && edited && !existsSync(join(kit, "contract.md")) && existsSync(join(root, ".agents", "harness.md")))
-		why.push("verify-before-done: this session edited files and .agents/verify/contract.md does not exist. This repository takes changes through Railly's loop: write the contract (Skill(experimental:contract)), observe each item, then gate. If the edit was not a change to deliver, say so plainly instead of claiming done.");
-	else if (on("VERIFY") && unverifiedEdit(transcript))
+	const edits = [...toolUses(transcript), ...toolUses(delegated)].filter(isEdit);
+	const roots = [...new Set(edits.filter((u) => typeof editPath(u) === "string").map((u) => rootOf(resolve(input.cwd || process.cwd(), editPath(u)))).filter(Boolean))];
+	let railly = false;
+	for (const root of on("VERIFY") ? roots : []) {
+		const kit = join(root, ".agents", "verify");
+		if (!existsSync(join(kit, "fresh.sh"))) continue;
+		railly = true;
+		if (existsSync(join(kit, "contract.md"))) {
+			const r = runFresh(kit, root);
+			if (r.status !== 0)
+				why.push(`verify-before-done (${root}): ${(r.stderr || r.stdout || "").trim() || `fresh.sh exited ${r.status}`}\nRun \`bash .agents/verify/observe.sh <feature>\` there for each contract feature not observed on this tree, or name the gap and why; do not claim done.`);
+		} else if (existsSync(join(root, ".agents", "harness.md")))
+			why.push(`verify-before-done (${root}): this session edited files there and ${root}/.agents/verify/contract.md does not exist. That repository takes changes through Railly's loop: write the contract (Skill(experimental:contract)), observe each item, then gate. If the edit was not a change to deliver, say so plainly instead of claiming done.`);
+	}
+	if (on("VERIFY") && !railly && unverifiedEdit(transcript))
 		why.push("verify-before-done: code was edited after the last command that could have checked it. Run the check your task type's row names (repro, test, E2E, build, dry-run) and read its output, or say plainly why none applies.");
 	if (on("UNTANGLE") && toolUses(transcript).some(isCodeEdit) && !loadedSkills(transcript).some((n) => n === "untangle-codebase" || n.endsWith(":untangle-codebase")))
 		why.push("untangle: this session edited code and has not run the anti-slop pass. Load Skill(untangle-codebase) and run it on your change: fix the hidden links, needless links, surplus and special cases it finds, rerun your check, and report each finding.");
@@ -270,8 +283,7 @@ export function stopReason(input, root, transcript, runFresh, delegated = "") {
 }
 
 function stop(input) {
-	const root = git(input.cwd || process.cwd(), "rev-parse", "--show-toplevel");
-	const why = stopReason(input, root, read(input.transcript_path), (kit) => spawnSync("bash", [join(kit, "fresh.sh")], { cwd: root, encoding: "utf8", timeout: 80_000 }), subagentFiles(input.transcript_path).map(read).join("\n"));
+	const why = stopReason(input, read(input.transcript_path), (kit, root) => spawnSync("bash", [join(kit, "fresh.sh")], { cwd: root, encoding: "utf8", timeout: 80_000 }), subagentFiles(input.transcript_path).map(read).join("\n"));
 	if (why) process.stdout.write(`${JSON.stringify({ decision: "block", reason: why })}\n`);
 }
 
