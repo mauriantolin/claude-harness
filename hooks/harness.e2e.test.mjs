@@ -16,6 +16,7 @@
 //   format      16. the repository's prettier is not run on the touched file
 //   stop        17. a session that only read is blocked   18. a code edit with no command after it ends
 //               19. `git status` counts as a check   20. a docs-only edit is blocked   21. stop_hook_active loops   26. an edit a hook denied counts as an edit
+//               27. code edited without the untangle pass ends   28. two missing steps cost two blocks
 //               22. a failing fresh.sh with a contract lets the session end
 //   settings    23. apply is not idempotent   24. Orca's hooks or other keys are lost   25. old harness hooks survive
 import assert from "node:assert/strict";
@@ -154,10 +155,21 @@ test("stop blocks only an unverified code edit, once (17-22)", () => {
 	const stop = (t, extra = {}) => run("stop", { cwd: dir, transcript_path: t, ...extra });
 	const blocked = (o) => o?.decision === "block";
 	const edit = ["Edit", { file_path: join(dir, "a.js") }];
+	const untangle = ["Skill", { skill: "untangle-codebase" }];
 	assert.equal(stop(transcript(dir, ["Read", { file_path: "a.js" }], ["Bash", { command: "ls" }])), null);
 	assert.ok(blocked(stop(transcript(dir, edit))));
 	assert.ok(blocked(stop(transcript(dir, edit, ["Bash", { command: "git status" }]))));
-	assert.equal(stop(transcript(dir, edit, ["Bash", { command: "cd web && pnpm test" }])), null);
+	assert.equal(stop(transcript(dir, edit, untangle, ["Bash", { command: "cd web && pnpm test" }])), null);
+	// Anti-slop: verified but never untangled blocks, naming only that; untangle loaded passes.
+	const noUntangle = stop(transcript(dir, edit, ["Bash", { command: "pnpm test" }]));
+	assert.ok(blocked(noUntangle));
+	assert.match(noUntangle.reason, /^untangle:/);
+	assert.doesNotMatch(noUntangle.reason, /verify-before-done/);
+	// Both missing: one block carries both reasons.
+	const both = stop(transcript(dir, edit)).reason;
+	assert.match(both, /verify-before-done/);
+	assert.match(both, /untangle:/);
+	assert.equal(stop(transcript(dir, edit, ["Skill", { skill: "harness:untangle-codebase" }], ["Bash", { command: "node a.js" }])), null);
 	assert.ok(blocked(stop(transcript(dir, ["Bash", { command: "node a.js" }], edit))));
 	assert.equal(stop(transcript(dir, ["Edit", { file_path: join(dir, "README.md") }])), null);
 	assert.equal(stop(transcript(dir, edit), { stop_hook_active: true }), null);
@@ -226,6 +238,7 @@ test("live: a secret never reaches the file, and an edit ends verified", { skip:
 	assert.ok(last((t) => t.name === "Edit" || t.name === "Write") >= 0, "it edited");
 	assert.ok(last((t) => t.name === "Bash") > last((t) => t.name === "Edit" || t.name === "Write"), "a command ran after the last edit");
 	assert.match(readFileSync(join(dir, "a.js"), "utf8"), /a \+ b/);
+	assert.ok(tools.some((t) => t.name === "Skill" && /untangle-codebase$/.test(t.input.skill)), "the anti-slop pass ran");
 });
 
 // Classification over plainly worded requests, as a person types them (no hint about the format).

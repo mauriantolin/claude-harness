@@ -3,7 +3,7 @@
 //   node hooks/harness.mjs <session|prompt|pre|post|stop>   (payload on stdin)
 // It never throws at Claude Code: a broken payload or a bug ends in exit 0 with no output.
 // HARNESS=off disables all of it (and HARNESS_<PART>=off one part: WORKFLOW, ROUTE, SECRETS,
-// IMMUTABLE, FORMAT, VERIFY).
+// IMMUTABLE, FORMAT, VERIFY, UNTANGLE).
 
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -241,20 +241,26 @@ export function unverifiedEdit(transcript) {
 	return edit > check;
 }
 
+const codeEdits = (transcript) =>
+	toolUses(transcript).filter((u) => ["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(u.name) && !DOC.test(u.input.file_path ?? u.input.notebook_path ?? ""));
+
+// Every reason the session may not end yet, joined, so one block covers them all.
 export function stopReason(input, root, transcript, runFresh) {
-	if (!on("VERIFY") || input.stop_hook_active) return null;
+	if (input.stop_hook_active) return null;
+	const why = [];
 	const kit = root && join(root, ".agents", "verify");
-	if (kit && existsSync(join(kit, "fresh.sh")) && existsSync(join(kit, "contract.md"))) {
+	const railly = kit && existsSync(join(kit, "fresh.sh"));
+	if (on("VERIFY") && railly && existsSync(join(kit, "contract.md"))) {
 		const r = runFresh(kit);
-		if (r.status === 0) return null;
-		return `verify-before-done: ${(r.stderr || r.stdout || "").trim() || `fresh.sh exited ${r.status}`}\nRun \`bash .agents/verify/observe.sh <feature>\` for each contract feature not observed on this tree, or name the gap and why; do not claim done.`;
-	}
-	const edited = toolUses(transcript).some((u) => ["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(u.name));
-	if (kit && existsSync(join(kit, "fresh.sh")) && root && existsSync(join(root, ".agents", "harness.md")) && edited)
-		return "verify-before-done: this session edited files and .agents/verify/contract.md does not exist. This repository takes changes through Railly's loop: write the contract (Skill(experimental:contract)), observe each item, then gate. If the edit was not a change to deliver, say so plainly instead of claiming done.";
-	if (unverifiedEdit(transcript))
-		return "verify-before-done: code was edited after the last command that could have checked it. Run the check your task type's row names (repro, test, E2E, build, dry-run) and read its output, or say plainly why none applies.";
-	return null;
+		if (r.status !== 0)
+			why.push(`verify-before-done: ${(r.stderr || r.stdout || "").trim() || `fresh.sh exited ${r.status}`}\nRun \`bash .agents/verify/observe.sh <feature>\` for each contract feature not observed on this tree, or name the gap and why; do not claim done.`);
+	} else if (on("VERIFY") && railly && existsSync(join(root, ".agents", "harness.md")) && toolUses(transcript).some((u) => ["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(u.name)))
+		why.push("verify-before-done: this session edited files and .agents/verify/contract.md does not exist. This repository takes changes through Railly's loop: write the contract (Skill(experimental:contract)), observe each item, then gate. If the edit was not a change to deliver, say so plainly instead of claiming done.");
+	else if (on("VERIFY") && unverifiedEdit(transcript))
+		why.push("verify-before-done: code was edited after the last command that could have checked it. Run the check your task type's row names (repro, test, E2E, build, dry-run) and read its output, or say plainly why none applies.");
+	if (on("UNTANGLE") && codeEdits(transcript).length && !loadedSkills(transcript).some((n) => n === "untangle-codebase" || n.endsWith(":untangle-codebase")))
+		why.push("untangle: this session edited code and has not run the anti-slop pass. Load Skill(untangle-codebase) and run it on your change: fix the hidden links, needless links, surplus and special cases it finds, rerun your check, and report each finding.");
+	return why.length ? why.join("\n\n") : null;
 }
 
 function stop(input) {

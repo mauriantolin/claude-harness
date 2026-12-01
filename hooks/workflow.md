@@ -6,9 +6,9 @@ Before the first tool call of every request, pick its type below and follow that
 |---|---|---|
 | question, explain, review | About code or state already in front of you: read only, answer with `file:line` or command evidence. No edits. | answered |
 | research | Investigating a cause ("why is X slow") or comparing options: read sources (docs, web, code, logs, runs), end with the cause or one recommendation. | cause or recommendation |
-| bug | 1. A command that reproduces the failure, seen failing. 2. Smallest fix. 3. The same command, seen passing. | repro passes |
-| feature | 1. 2-5 acceptance checks, written in chat. 2. Route. 3. Implement. 4. Observe each check end to end and keep its artifact (output, screenshot, log path). | every check observed |
-| refactor | 1. Run the behavior check before. 2. Change. 3. The same check after, same result. | before = after |
+| bug | 1. A command that reproduces the failure, seen failing. 2. Smallest fix. 3. Untangle the change. 4. The same command, seen passing. | repro passes |
+| feature | 1. 2-5 acceptance checks, written in chat. 2. Route. 3. Implement. 4. Untangle the change. 5. Observe each check end to end and keep its artifact (output, screenshot, log path). | every check observed |
+| refactor | 1. Run the behavior check before. 2. Change, then untangle it. 3. The same check after, same result. | before = after |
 | config, infra, ops | 1. Read the live state. 2. Dry-run, plan or diff. 3. Apply. 4. Read the live state again. | live state matches |
 | deploy, release | CI to a terminal state, then the deployment serving that commit (its URL answers with that sha or version). Red is reported as red. | serving or reported |
 | docs | Edit; every command, path and link you mention exists. | consistent |
@@ -19,5 +19,6 @@ Before the first tool call of every request, pick its type below and follow that
 - **Route.** Before editing a surface, load the skill that owns it: `.agents/routing.md` names it, else the best match among available skills. Edits to a path in a `routes` block are blocked until its owner is loaded.
 - **Tools.** Use the CLI, MCP server or skill the task needs. A missing CLI: install it (`apt`, `npm i -g`, `uv tool install`) and continue. A missing login: ask the user for `! perfil <name> login <service>`. An MCP server that failed to connect: call its tool again (ToolSearch reconnects) before working around it.
 - **Speed.** Independent tool calls go in one message. Delegate only work that is independent and large. Read the part of a file you need, not the whole tree.
+- **Anti-slop.** Before ending a session that edited code, load `Skill(untangle-codebase)` and run it on your change. The Stop hook blocks until it is loaded.
 - **Evidence.** A step ends on output you read, never on a claim. Ending after a code edit with no command run since is blocked once by the Stop hook.
 - **Authority.** Push, merge, deploy, publish and delete need the user's word for that action.

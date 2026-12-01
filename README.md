@@ -22,9 +22,9 @@ Each run of the suite writes its payloads, outputs and session streams to
 | PreToolUse (edits, Bash) | `pre` | Refuses a secret about to land in a committed file, an edit to `archive/` or an accepted ADR, and an edit to a path in `.agents/routing.md`'s `routes` block before this agent loaded its owner skill. |
 | PreToolUse (Bash) | `heavy-gate/hook.sh` | Tests, type-checks and builds wait in `heavy` ([machine/heavy-gate](machine/heavy-gate/install.sh)). |
 | PostToolUse (edits) | `post` | The repository's own prettier (or shfmt) on the touched file. |
-| Stop | `stop` | Blocks once when code was edited after the last command that could check it; with a Railly contract, until `fresh.sh` passes. |
+| Stop | `stop` | Blocks once, with every reason together: code edited after the last command that could check it; code edited without the anti-slop pass (`untangle-codebase` on the change); with a Railly contract, `fresh.sh` failing. |
 
-`HARNESS=off` turns all of it off; `HARNESS_<WORKFLOW|ROUTE|SECRETS|IMMUTABLE|FORMAT|VERIFY>=off` one part.
+`HARNESS=off` turns all of it off; `HARNESS_<WORKFLOW|ROUTE|SECRETS|IMMUTABLE|FORMAT|VERIFY|UNTANGLE>=off` one part.
 A repository's own `CLAUDE.md`, `.agents/harness.md` and `.agents/routing.md` win over the workflow.
 
 The hooks point at this checkout: an edit here is live in the next tool call of every session.
@@ -33,8 +33,9 @@ and `./install.sh` puts them back.
 
 ## Skills
 
-`skills/<name>` is linked into `~/.claude/skills`. Today: `ui-design-language`, the default look for
-a project without a design system. External skills a repository may lock are in
+`skills/<name>` is linked into `~/.claude/skills`. `untangle-codebase` is the anti-slop pass every
+code change gets before its session ends (with `all`, the whole-codebase refactor, from caldoai/skills,
+MIT); `ui-design-language` is the default look for a project without a design system. External skills a repository may lock are in
 [machine/skills.txt](machine/skills.txt).
 
 ## perfil
