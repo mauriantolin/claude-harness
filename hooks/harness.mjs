@@ -49,6 +49,11 @@ export function toolUses(transcript) {
 	return uses.filter((u) => !failed.has(u.id));
 }
 
+const EDIT_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+const DOC = /\.(?:md|mdx|txt|rst)$/i;
+const isEdit = (u) => EDIT_TOOLS.has(u.name);
+const isCodeEdit = (u) => isEdit(u) && typeof (u.input.file_path ?? u.input.notebook_path) === "string" && !DOC.test(u.input.file_path ?? u.input.notebook_path);
+
 // ---- session: the workflow, the repository's binding, Railly's knowledge root, locked skills.
 function session(input) {
 	const root = git(input.cwd || process.cwd(), "rev-parse", "--show-toplevel");
@@ -198,7 +203,7 @@ function pre(input) {
 	const t = input.tool_name;
 	const i = input.tool_input ?? {};
 	const cwd = input.cwd || process.cwd();
-	const editing = ["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(t);
+	const editing = EDIT_TOOLS.has(t);
 	const files = t === "Bash" ? bashWrites(i.command, cwd) : editing && typeof (i.file_path ?? i.notebook_path) === "string" ? [resolve(cwd, i.file_path ?? i.notebook_path)] : [];
 	if (!files.length) return;
 	if (editing) {
@@ -228,21 +233,16 @@ function post(input) {
 }
 
 // ---- stop: no "done" over an unverified edit.
-const DOC = /\.(?:md|mdx|txt|rst)$/i;
 const LOOK = /^\s*(?:cd\s+\S+\s*&&\s*)?(?:git\s+(?:status|diff|log|show|add|commit|branch|switch|checkout|stash|push|fetch|pull)|ls|cat|head|tail|grep|rg|find|sed\s+-n|echo|pwd|wc|which|tree)\b/;
 export function unverifiedEdit(transcript) {
 	let edit = -1;
 	let check = -1;
 	toolUses(transcript).forEach((u, n) => {
-		const f = u.input.file_path ?? u.input.notebook_path;
-		if (["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(u.name) && typeof f === "string" && !DOC.test(f)) edit = n;
+		if (isCodeEdit(u)) edit = n;
 		else if (u.name === "Bash" && !LOOK.test(u.input.command ?? "")) check = n;
 	});
 	return edit > check;
 }
-
-const codeEdits = (transcript) =>
-	toolUses(transcript).filter((u) => ["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(u.name) && !DOC.test(u.input.file_path ?? u.input.notebook_path ?? ""));
 
 // Every reason the session may not end yet, joined, so one block covers them all.
 export function stopReason(input, root, transcript, runFresh) {
@@ -254,11 +254,11 @@ export function stopReason(input, root, transcript, runFresh) {
 		const r = runFresh(kit);
 		if (r.status !== 0)
 			why.push(`verify-before-done: ${(r.stderr || r.stdout || "").trim() || `fresh.sh exited ${r.status}`}\nRun \`bash .agents/verify/observe.sh <feature>\` for each contract feature not observed on this tree, or name the gap and why; do not claim done.`);
-	} else if (on("VERIFY") && railly && existsSync(join(root, ".agents", "harness.md")) && toolUses(transcript).some((u) => ["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(u.name)))
+	} else if (on("VERIFY") && railly && existsSync(join(root, ".agents", "harness.md")) && toolUses(transcript).some(isEdit))
 		why.push("verify-before-done: this session edited files and .agents/verify/contract.md does not exist. This repository takes changes through Railly's loop: write the contract (Skill(experimental:contract)), observe each item, then gate. If the edit was not a change to deliver, say so plainly instead of claiming done.");
 	else if (on("VERIFY") && unverifiedEdit(transcript))
 		why.push("verify-before-done: code was edited after the last command that could have checked it. Run the check your task type's row names (repro, test, E2E, build, dry-run) and read its output, or say plainly why none applies.");
-	if (on("UNTANGLE") && codeEdits(transcript).length && !loadedSkills(transcript).some((n) => n === "untangle-codebase" || n.endsWith(":untangle-codebase")))
+	if (on("UNTANGLE") && toolUses(transcript).some(isCodeEdit) && !loadedSkills(transcript).some((n) => n === "untangle-codebase" || n.endsWith(":untangle-codebase")))
 		why.push("untangle: this session edited code and has not run the anti-slop pass. Load Skill(untangle-codebase) and run it on your change: fix the hidden links, needless links, surplus and special cases it finds, rerun your check, and report each finding.");
 	return why.length ? why.join("\n\n") : null;
 }
