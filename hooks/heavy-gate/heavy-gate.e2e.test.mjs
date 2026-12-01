@@ -31,6 +31,9 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HEAVY = join(HERE, "..", "..", "machine", "heavy-gate", "heavy");
 const OUT = process.env.HEAVY_E2E_OUT || mkdtempSync(join(tmpdir(), "heavy-gate-e2e-"));
+// The suite itself may run inside a `heavy` job (the hook wraps `node --test`): its queue variables
+// would make every nested `heavy` pass straight through and the queue tests meaningless.
+const BASE = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^HEAVY_(HELD|SLOTS|MIN_FREE|HOME)$/.test(k)));
 
 function home(config) {
 	const dir = mkdtempSync(join(tmpdir(), "heavy-home-"));
@@ -42,7 +45,7 @@ function hook(command, { env = {}, input = {} } = {}) {
 	const r = spawnSync("bash", [join(HERE, "hook.sh")], {
 		input: JSON.stringify({ tool_name: "Bash", tool_input: { command, ...input } }),
 		encoding: "utf8",
-		env: { ...process.env, HEAVY_BIN: HEAVY, HARNESS_HEAVY_GATE: "", HEAVY_DISABLE: "", ...env },
+		env: { ...BASE, HEAVY_BIN: HEAVY, HARNESS_HEAVY_GATE: "", HEAVY_DISABLE: "", ...env },
 	});
 	assert.equal(r.status, 0, r.stderr);
 	return r.stdout.trim() ? JSON.parse(r.stdout).hookSpecificOutput.updatedInput : null;
@@ -99,7 +102,7 @@ test("the rewritten command runs under bash and keeps output and exit code", () 
 	const original = "set -o pipefail; [[ 1 == 1 ]] && echo bash-ok; npx tsc --version >/dev/null 2>&1 || true; exit 7";
 	const out = hook(original);
 	assert.ok(out);
-	const r = spawnSync("bash", ["-c", out.command], { encoding: "utf8", env: { ...process.env, HEAVY_HOME: h } });
+	const r = spawnSync("bash", ["-c", out.command], { encoding: "utf8", env: { ...BASE, HEAVY_HOME: h } });
 	assert.equal(r.stdout.trim(), "bash-ok", r.stderr);
 	assert.equal(r.status, 7);
 	assert.deepEqual(
@@ -115,7 +118,7 @@ test("the queue runs one job per slot, first come first served, and nested heavy
 		// A job that calls heavy again inside: with one slot it would deadlock unless nesting passes through.
 		const cmd = `echo start-${i} >> ${h}/order; "${HEAVY}" sleep 0.4; echo end-${i} >> ${h}/order`;
 		jobs.push(
-			new Promise((res) => spawn(HEAVY, ["bash", "-c", cmd], { env: { ...process.env, HEAVY_HOME: h } }).on("exit", res)),
+			new Promise((res) => spawn(HEAVY, ["bash", "-c", cmd], { env: { ...BASE, HEAVY_HOME: h } }).on("exit", res)),
 		);
 		await new Promise((r) => setTimeout(r, 120)); // arrival order
 	}
@@ -134,7 +137,7 @@ test("the queue runs one job per slot, first come first served, and nested heavy
 test("cancelling a job kills its whole process group", async () => {
 	const h = home({ slots: 1 });
 	const pidFile = join(h, "worker.pid");
-	const p = spawn(HEAVY, ["bash", "-c", `sleep 60 & echo $! > ${pidFile}; wait`], { env: { ...process.env, HEAVY_HOME: h } });
+	const p = spawn(HEAVY, ["bash", "-c", `sleep 60 & echo $! > ${pidFile}; wait`], { env: { ...BASE, HEAVY_HOME: h } });
 	for (let i = 0; i < 50; i++) {
 		try {
 			readFileSync(pidFile);

@@ -142,20 +142,19 @@ fi
 
 step "harness"
 bash "$REPO/install.sh"
-node "$REPO/machine/settings.mjs"
 # The global instructions: this machine's own copy if the data partition carries one (it names
 # accounts and hosts, so it is not in this public repository), else the template.
 if [[ ! -f "$HOME/.claude/CLAUDE.md" ]]; then
 	own="$DATA_MOUNT/_migracion/claude-config/CLAUDE.linux.md"
 	if [[ -f "$own" ]]; then cp "$own" "$HOME/.claude/CLAUDE.md"; else cp "$REPO/machine/CLAUDE.global.md" "$HOME/.claude/CLAUDE.md"; fi
 fi
-# Known marketplaces, nothing enabled: each repository enables its plugins (harness init).
+# Marketplaces repositories enable plugins from (Railly's loop in repositories bound by .agents/harness.md).
 for m in anthropics/claude-plugins-official Railly/skills mauriantolin/claude-harness; do
 	claude plugin marketplace add "$m" >/dev/null 2>&1 || true
 done
 
 # Tests and builds of parallel agents queue machine-wide instead of exhausting RAM together; the
-# harness plugin's heavy-gate hook sends them through `heavy` (machine/heavy-gate/install.sh).
+# harness's heavy-gate hook sends them through `heavy` (machine/heavy-gate/install.sh).
 bash "$REPO/machine/heavy-gate/install.sh"
 
 step "pending (run these yourself)"
@@ -164,6 +163,6 @@ pending+=(
 	"Chrome: un perfil por cuenta (Default, Casal Lab, Work, nomenclator.com.ar) e instalar la extension Claude in Chrome en cada uno"
 	"perfil <nombre> login gh|vercel|neon|aws|gcloud   por cada perfil (ver ~/.claude/CLAUDE.md)"
 	"completar la seccion 'Esta maquina' de ~/.claude/CLAUDE.md"
-	"cd $REPO && npm run doctor"
+	"cd $REPO && npm run check && npm run test:live"
 )
 for p in "${pending[@]}"; do printf '  - %s\n' "$p"; done

@@ -1,87 +1,73 @@
 #!/usr/bin/env node
-// Brings ~/.claude/settings.json to what a machine with this harness keeps globally: the model,
-// the update channel and the known marketplaces, and nothing that acts. Skills, hooks and plugins
-// are a repository's choice: `harness init` writes them into its .claude/settings.json, so two
-// repositories never share a hook or compete with each other's skills.
-//
-// Re-runnable. It removes what earlier versions of this harness registered globally (the hooks
-// that pointed at ~/.claude/hooks/<harness hook>, the plugins it enabled) and leaves every other
-// key, Orca's hooks and a person's own choices included, as they are.
+// Registers the harness hooks in every Claude Code settings file of this machine: ~/.claude and
+// each Orca account profile (~/.config/orca/claude-profiles/*/home), which keeps its own copy.
+// Re-runnable: it replaces what an earlier run registered and leaves every other key and hook
+// (Orca's included) as it is. The hooks point at this checkout, so an edit here is live at once.
 //
 //   node machine/settings.mjs            apply
-//   node machine/settings.mjs --dry-run  print what would change
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+//   node machine/settings.mjs --check    exit 1 if any settings file lacks the current hooks
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
-const FILE = join(CLAUDE_DIR, "settings.json");
-const DRY = process.argv.includes("--dry-run");
-
-// Known, not enabled: a repository that enables one of their plugins resolves it without asking.
-const MARKETPLACES = {
-	"railly-skills": { source: { source: "github", repo: "Railly/skills" } },
-	"mauri-harness": { source: { source: "github", repo: "mauriantolin/claude-harness" } },
+const REPO = dirname(dirname(fileURLToPath(import.meta.url)));
+const H = `node "${REPO}/hooks/harness.mjs"`;
+const HOOKS = {
+	SessionStart: [["", `${H} session`, 120]],
+	UserPromptSubmit: [["", `${H} prompt`, 10]],
+	PreToolUse: [
+		["Write|Edit|MultiEdit|NotebookEdit|Bash", `${H} pre`, 15],
+		["Bash", `bash "${REPO}/hooks/heavy-gate/hook.sh"`, 10],
+	],
+	PostToolUse: [["Write|Edit|MultiEdit", `${H} post`, 30]],
+	Stop: [["", `${H} stop`, 90]],
 };
-// Hook entry names every earlier version registered globally.
-const RETIRED_HOOKS = [
-	"factory-loop-checkpoints",
-	"railly-root-worktree",
-	"restore-repo-skills",
-	"scan-secrets-pre",
-	"scan-secrets",
-	"guard-immutable-docs",
-	"format-touched",
-];
-// Plugins earlier versions enabled for every repository.
-const RETIRED_PLUGINS = [
-	"skill-creator@claude-plugins-official",
-	"vercel@claude-plugins-official",
-	"plugin-dev@claude-plugins-official",
-	"stable@railly-skills",
-	"experimental@railly-skills",
-	"typesafe@typesafe-ai",
-];
+// Ours, from this run or any earlier layout (global hooks of v0.1, a checkout elsewhere).
+const OURS = /claude-harness\/hooks\/|\.claude\/hooks\/(?:factory-loop-checkpoints|railly-root-worktree|restore-repo-skills|scan-secrets(?:-pre)?|guard-immutable-docs|format-touched)\./;
 
-const settings = existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : {};
-const changes = [];
-
-settings.model ??= "opus";
-settings.autoUpdatesChannel ??= "latest";
-settings.extraKnownMarketplaces ??= {};
-for (const [name, value] of Object.entries(MARKETPLACES)) {
-	if (settings.extraKnownMarketplaces[name]) continue;
-	settings.extraKnownMarketplaces[name] = value;
-	changes.push(`+ marketplace ${name}`);
-}
-
-for (const id of RETIRED_PLUGINS) {
-	if (!(id in (settings.enabledPlugins ?? {}))) continue;
-	delete settings.enabledPlugins[id];
-	changes.push(`- plugin ${id}`);
-}
-
-const retired = (command) =>
-	typeof command === "string" &&
-	RETIRED_HOOKS.some((name) => command.includes(`/hooks/${name}.mjs`) || command.includes(`/hooks/${name}.sh`));
-for (const [event, groups] of Object.entries(settings.hooks ?? {})) {
-	const kept = [];
-	for (const group of groups) {
-		const hooks = (group.hooks ?? []).filter((h) => {
-			if (!retired(h.command)) return true;
-			changes.push(`- hook ${event}${group.matcher ? `(${group.matcher})` : ""} ${h.command.match(/hooks\/([\w-]+)\./)?.[1]}`);
-			return false;
-		});
-		if (hooks.length) kept.push({ ...group, hooks });
+export function files(home = homedir()) {
+	const list = new Set([join(home, ".claude", "settings.json")]);
+	if (process.env.CLAUDE_CONFIG_DIR) list.add(join(process.env.CLAUDE_CONFIG_DIR, "settings.json"));
+	const orca = join(home, ".config", "orca", "claude-profiles");
+	for (const p of existsSync(orca) ? readdirSync(orca) : []) {
+		const f = join(orca, p, "home", "settings.json");
+		if (existsSync(f)) list.add(f);
 	}
-	if (kept.length) settings.hooks[event] = kept;
-	else delete settings.hooks[event];
+	return [...list];
 }
 
-if (DRY) {
-	console.log(changes.length ? changes.join("\n") : "settings.json: nothing to change");
-	process.exit(0);
+export function apply(settings) {
+	const hooks = settings.hooks ?? {};
+	for (const event of Object.keys(hooks)) {
+		hooks[event] = hooks[event]
+			.map((g) => ({ ...g, hooks: (g.hooks ?? []).filter((h) => !OURS.test(h.command ?? "")) }))
+			.filter((g) => g.hooks.length);
+		if (!hooks[event].length) delete hooks[event];
+	}
+	for (const [event, entries] of Object.entries(HOOKS))
+		for (const [matcher, command, timeout] of entries)
+			(hooks[event] ??= []).push({ ...(matcher && { matcher }), hooks: [{ type: "command", command, timeout }] });
+	return { ...settings, hooks };
 }
-mkdirSync(CLAUDE_DIR, { recursive: true });
-writeFileSync(FILE, `${JSON.stringify(settings, null, 2)}\n`);
-console.log(changes.length ? `settings.json (${FILE}):\n${changes.join("\n")}` : "settings.json: nothing to change");
+
+const current = (settings) => JSON.stringify(apply(structuredClone(settings))) === JSON.stringify(settings);
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+	let stale = 0;
+	for (const f of files()) {
+		const s = existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : {};
+		if (current(s)) {
+			console.log(`ok     ${f}`);
+			continue;
+		}
+		if (process.argv.includes("--check")) {
+			console.log(`STALE  ${f}`);
+			stale++;
+			continue;
+		}
+		writeFileSync(f, `${JSON.stringify(apply(s), null, 2)}\n`);
+		console.log(`wrote  ${f}`);
+	}
+	process.exit(stale ? 1 : 0);
+}

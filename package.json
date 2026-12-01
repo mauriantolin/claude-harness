@@ -2,20 +2,11 @@
   "name": "claude-harness",
   "private": true,
   "type": "module",
-  "description": "The authored half of a Claude Code engineering harness: delivery-path skills, routing, and the eval machinery that keeps them honest.",
-  "engines": {
-    "node": ">=20"
-  },
+  "description": "A global Claude Code harness: one workflow per task type, one hook for every event, and perfil.",
+  "engines": { "node": ">=20" },
   "scripts": {
-    "test": "node --test \"scripts/lib/*.test.mjs\" \"hooks/*.test.mjs\" \"hooks/*/*.test.mjs\" \"bin/*.test.mjs\"",
-    "validate": "node scripts/validate-skills.mjs",
-    "doctor": "node scripts/doctor.mjs",
-    "check": "npm test && npm run validate && npm run verify-fixtures && node scripts/build-hooks.mjs --check && claude plugin validate .",
-    "new-skill": "node scripts/new-skill.mjs",
-    "eval": "node scripts/run-skill-eval.mjs",
-    "triggers": "node scripts/run-trigger-eval.mjs",
-    "aggregate": "node scripts/aggregate-skill-eval.mjs",
-    "verify-fixtures": "node scripts/verify-eval-fixtures.mjs",
-    "audit": "bunx @crafter/skillkit@0.13.0 audit skills --strict"
+    "test": "node --test \"hooks/*.test.mjs\" \"hooks/*/*.test.mjs\" \"bin/*.test.mjs\"",
+    "test:live": "HARNESS_LIVE=1 node --test hooks/harness.e2e.test.mjs",
+    "check": "node machine/settings.mjs --check && npm test"
   }
 }

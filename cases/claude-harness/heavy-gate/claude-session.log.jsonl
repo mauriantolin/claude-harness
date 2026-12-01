@@ -1,2 +1,0 @@
-{"cmd": "/bin/bash -c npm run build", "cwd": "/tmp/claude-1000/-home-mauri-repos-config-tailscale/043cfa86-f72e-4e5d-8dbb-4ecf8c0b1d3e/scratchpad/e2e-proj", "slot": 0, "waited_s": 0.0, "level": 52, "ts": "2026-12-01T10:35:39", "event": "start", "pid": 977059}
-{"cmd": "/bin/bash -c npm run build", "cwd": "/tmp/claude-1000/-home-mauri-repos-config-tailscale/043cfa86-f72e-4e5d-8dbb-4ecf8c0b1d3e/scratchpad/e2e-proj", "slot": 0, "rc": 0, "duration_s": 0.1, "ts": "2026-12-01T10:35:39", "event": "end", "pid": 977059}

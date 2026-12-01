@@ -1,0 +1,229 @@
+// End to end over hooks/harness.mjs: the real file, spawned as Claude Code spawns it, with real
+// payloads, in throwaway git repositories. HARNESS_LIVE=1 adds real `claude -p` sessions that run
+// with this machine's global settings, so they prove the hooks are registered and reach the model.
+// Every run writes its results to $HARNESS_E2E_OUT (default ~/.local/share/claude-harness/e2e/<ts>).
+//
+// Ways it can fail, written before the tests:
+//   any event   1. a broken or empty payload makes it print or exit non-zero   2. HARNESS=off is ignored
+//   session     3. the workflow is not injected   4. a Railly repository gets no RAILLY_SKILLS_REPO
+//   prompt      5. no classification line   6. the Railly line leaks into a repository without .agents/harness.md
+//   secrets     7. a key in Write, Edit or MultiEdit gets through (anthropic, aws, github, private key)
+//               8. a gitignored file, an .example or a ${VAR} database URL is refused (false positive)
+//   immutable   9. an edit under archive/ or to an accepted ADR passes   10. a proposed ADR is refused
+//   route       11. a routed path is edited without its owner   12. a plugin-qualified load is not counted
+//               13. a subagent is judged by the orchestrator's transcript   14. `sed -i` on a routed path passes
+//               15. a read-only command (`cat`, `grep`) on a routed path is refused
+//   format      16. the repository's prettier is not run on the touched file
+//   stop        17. a session that only read is blocked   18. a code edit with no command after it ends
+//               19. `git status` counts as a check   20. a docs-only edit is blocked   21. stop_hook_active loops   26. an edit a hook denied counts as an edit
+//               22. a failing fresh.sh with a contract lets the session end
+//   settings    23. apply is not idempotent   24. Orca's hooks or other keys are lost   25. old harness hooks survive
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { apply } from "../machine/settings.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const HOOK = join(HERE, "harness.mjs");
+const OUT = process.env.HARNESS_E2E_OUT || join(homedir(), ".local/share/claude-harness/e2e", new Date().toISOString().replace(/[:.]/g, "-"));
+mkdirSync(OUT, { recursive: true });
+const results = [];
+after(() => writeFileSync(join(OUT, "results.json"), `${JSON.stringify(results, null, 2)}\n`));
+
+function run(event, payload, env = {}) {
+	const r = spawnSync("node", [HOOK, event], {
+		input: typeof payload === "string" ? payload : JSON.stringify(payload),
+		encoding: "utf8",
+		env: { ...process.env, HARNESS: "", HARNESS_DEBUG: "1", ...env },
+	});
+	const json = r.stdout.trim() ? JSON.parse(r.stdout) : null;
+	results.push({ event, payload: typeof payload === "string" ? payload : { ...payload, transcript: undefined }, status: r.status, out: json, err: r.stderr });
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(r.stderr, "", "the hook threw");
+	return json;
+}
+const denied = (o) => o?.hookSpecificOutput?.permissionDecision === "deny";
+
+function repo(files = {}) {
+	const dir = mkdtempSync(join(tmpdir(), "harness-e2e-"));
+	spawnSync("git", ["init", "-q", dir]);
+	for (const [p, body] of Object.entries(files)) {
+		mkdirSync(dirname(join(dir, p)), { recursive: true });
+		writeFileSync(join(dir, p), body);
+	}
+	return dir;
+}
+const line = (...uses) => `${JSON.stringify({ type: "assistant", message: { content: uses.map(([name, input]) => ({ type: "tool_use", name, input })) } })}\n`;
+function transcript(dir, ...uses) {
+	const f = join(dir, `t-${Math.random().toString(36).slice(2)}.jsonl`);
+	writeFileSync(f, uses.map((u) => line(u)).join(""));
+	return f;
+}
+
+test("broken payloads and the off switch produce nothing (1, 2)", () => {
+	for (const ev of ["session", "prompt", "pre", "post", "stop", "nope"]) {
+		assert.equal(run(ev, "{not json"), null);
+		if (!["session", "prompt"].includes(ev)) assert.equal(run(ev, ""), null);
+	}
+	assert.equal(run("session", { cwd: tmpdir() }, { HARNESS: "off" }), null);
+});
+
+test("session injects the workflow; a Railly repository gets its knowledge root (3, 4)", () => {
+	const plain = run("session", { cwd: tmpdir() });
+	assert.match(plain.hookSpecificOutput.additionalContext, /\| bug \|/);
+	const dir = repo({ ".agents/harness.md": "# binding\n" });
+	const env = join(dir, "env");
+	writeFileSync(env, "");
+	run("session", { cwd: dir }, { CLAUDE_ENV_FILE: env });
+	assert.match(readFileSync(env, "utf8"), /RAILLY_SKILLS_REPO='.*\.agents\/knowledge'/);
+	assert.ok(existsSync(join(dir, ".agents/knowledge/foundry/maturity.json")));
+});
+
+test("prompt adds one line, and the Railly line only where the repository binds it (5, 6)", () => {
+	const plain = run("prompt", { cwd: repo() }).hookSpecificOutput.additionalContext;
+	assert.match(plain, /Classify this request/);
+	assert.doesNotMatch(plain, /experimental:loop/);
+	assert.match(run("prompt", { cwd: repo({ ".agents/harness.md": "x" }) }).hookSpecificOutput.additionalContext, /experimental:loop/);
+});
+
+test("secrets are refused in every edit tool, and only where git would commit them (7, 8)", () => {
+	const dir = repo({ ".gitignore": ".env.local\n" });
+	const keys = {
+		anthropic: `sk-ant-api03-${"a".repeat(40)}`,
+		aws: "AKIAABCDEFGHIJKLMNOP",
+		github: `ghp_${"A".repeat(36)}`,
+		pem: "-----BEGIN RSA PRIVATE KEY-----",
+		db: "postgres://app:s3cretpass@db:5432/x",
+	};
+	for (const [kind, key] of Object.entries(keys)) {
+		const f = join(dir, `src/${kind}.js`);
+		assert.ok(denied(run("pre", { cwd: dir, tool_name: "Write", tool_input: { file_path: f, content: `const k = "${key}";` } })), `Write ${kind}`);
+		assert.ok(denied(run("pre", { cwd: dir, tool_name: "Edit", tool_input: { file_path: f, old_string: "a", new_string: key } })), `Edit ${kind}`);
+		assert.ok(denied(run("pre", { cwd: dir, tool_name: "MultiEdit", tool_input: { file_path: f, edits: [{ old_string: "a", new_string: "ok" }, { old_string: "b", new_string: key }] } })), `MultiEdit ${kind}`);
+	}
+	assert.equal(run("pre", { cwd: dir, tool_name: "Write", tool_input: { file_path: join(dir, ".env.local"), content: keys.aws } }), null);
+	assert.equal(run("pre", { cwd: dir, tool_name: "Write", tool_input: { file_path: join(dir, "app.env.example"), content: keys.aws } }), null);
+	assert.equal(run("pre", { cwd: dir, tool_name: "Write", tool_input: { file_path: join(dir, "a.js"), content: "postgres://app:${DB_PASSWORD}@db/x" } }), null);
+});
+
+test("archive and accepted ADRs are immutable; a proposed ADR is not (9, 10)", () => {
+	const dir = repo({ "docs/decisions/0001-a.md": "**Status:** Accepted\n", "docs/decisions/0002-b.md": "**Status:** Proposed\n" });
+	const edit = (p) => run("pre", { cwd: dir, tool_name: "Edit", tool_input: { file_path: join(dir, p), old_string: "x", new_string: "y" } });
+	assert.ok(denied(edit("archive/old.md")));
+	assert.ok(denied(edit("docs/decisions/0001-a.md")));
+	assert.equal(edit("docs/decisions/0002-b.md"), null);
+});
+
+test("route-guard blocks a routed edit until this agent loaded the owner (11-15)", () => {
+	const dir = repo({ ".agents/routing.md": "```routes\nsrc/db/* :: postgres-senior\n```\n", "src/db/q.sql": "select 1;\n" });
+	const file = join(dir, "src/db/q.sql");
+	const none = transcript(dir);
+	const loaded = transcript(dir, ["Skill", { skill: "acme:postgres-senior" }]);
+	const edit = (t, extra = {}) => run("pre", { cwd: dir, tool_name: "Edit", transcript_path: t, tool_input: { file_path: file, old_string: "1", new_string: "2" }, ...extra });
+	assert.ok(denied(edit(none)));
+	assert.equal(edit(loaded), null);
+	assert.equal(run("pre", { cwd: dir, tool_name: "Edit", transcript_path: none, tool_input: { file_path: join(dir, "README.md"), old_string: "a", new_string: "b" } }), null);
+	// A subagent whose own transcript did not load it is blocked even though the orchestrator did.
+	const main = transcript(dir, ["Skill", { skill: "postgres-senior" }]);
+	mkdirSync(join(main.replace(/\.jsonl$/, ""), "subagents"), { recursive: true });
+	writeFileSync(join(main.replace(/\.jsonl$/, ""), "subagents", "agent-a1.jsonl"), "");
+	assert.equal(edit(main), null);
+	assert.ok(denied(edit(main, { agent_id: "a1" })));
+	const bash = (command) => run("pre", { cwd: dir, tool_name: "Bash", transcript_path: none, tool_input: { command } });
+	assert.ok(denied(bash("sed -i 's/1/2/' src/db/q.sql")));
+	assert.ok(denied(bash("echo 'select 2;' > src/db/q.sql")));
+	assert.equal(bash("cat src/db/q.sql"), null);
+	assert.equal(bash("grep select src/db/q.sql"), null);
+});
+
+test("post formats the touched file with the repository's prettier (16)", () => {
+	const dir = repo({ "a.js": "const   x =  1\n" });
+	const fake = join(dir, "node_modules/.bin/prettier");
+	mkdirSync(dirname(fake), { recursive: true });
+	writeFileSync(fake, `#!/usr/bin/env bash\nfor a; do f="$a"; done\necho formatted > "$f"\n`, { mode: 0o755 });
+	run("post", { cwd: dir, tool_name: "Write", tool_input: { file_path: join(dir, "a.js") } });
+	assert.equal(readFileSync(join(dir, "a.js"), "utf8"), "formatted\n");
+});
+
+test("stop blocks only an unverified code edit, once (17-22)", () => {
+	const dir = repo();
+	const stop = (t, extra = {}) => run("stop", { cwd: dir, transcript_path: t, ...extra });
+	const blocked = (o) => o?.decision === "block";
+	const edit = ["Edit", { file_path: join(dir, "a.js") }];
+	assert.equal(stop(transcript(dir, ["Read", { file_path: "a.js" }], ["Bash", { command: "ls" }])), null);
+	assert.ok(blocked(stop(transcript(dir, edit))));
+	assert.ok(blocked(stop(transcript(dir, edit, ["Bash", { command: "git status" }]))));
+	assert.equal(stop(transcript(dir, edit, ["Bash", { command: "cd web && pnpm test" }])), null);
+	assert.ok(blocked(stop(transcript(dir, ["Bash", { command: "node a.js" }], edit))));
+	assert.equal(stop(transcript(dir, ["Edit", { file_path: join(dir, "README.md") }])), null);
+	assert.equal(stop(transcript(dir, edit), { stop_hook_active: true }), null);
+	// A denied edit changed nothing (seen live: the secrets hook refused a Write, then Stop blocked).
+	const deniedEdit = join(dir, "denied.jsonl");
+	writeFileSync(deniedEdit, `${JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "w1", name: "Write", input: { file_path: join(dir, "c.js") } }] } })}\n${JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "w1", is_error: true, content: "PreToolUse:Write hook error" }] } })}\n`);
+	assert.equal(stop(deniedEdit), null);
+	const kit = repo({ ".agents/verify/fresh.sh": "echo 'feature login: no observation' >&2; exit 1\n", ".agents/verify/contract.md": "# c\n" });
+	const r = run("stop", { cwd: kit, transcript_path: transcript(kit, ["Bash", { command: "pnpm test" }]) });
+	assert.ok(blocked(r));
+	assert.match(r.reason, /feature login/);
+});
+
+test("settings: idempotent, keeps foreign hooks and keys, replaces old harness hooks (23-25)", () => {
+	const orca = { type: "command", command: "/bin/sh ~/.orca/agent-hooks/claude-hook.sh" };
+	const before = {
+		model: "opus",
+		statusLine: { type: "command", command: "x" },
+		hooks: {
+			Stop: [{ hooks: [orca] }],
+			PreToolUse: [{ matcher: "Write|Edit", hooks: [{ type: "command", command: 'bash "$HOME/.claude/hooks/scan-secrets-pre.sh"' }] }],
+			PostToolUse: [{ matcher: "*", hooks: [orca, { type: "command", command: 'node "/x/claude-harness/hooks/old/hook.mjs"' }] }],
+		},
+	};
+	const once = apply(structuredClone(before));
+	assert.deepEqual(apply(structuredClone(once)), once);
+	assert.equal(once.model, "opus");
+	assert.deepEqual(once.statusLine, before.statusLine);
+	assert.deepEqual(once.hooks.Stop[0].hooks, [orca]);
+	assert.deepEqual(once.hooks.PostToolUse[0].hooks, [orca]);
+	const all = JSON.stringify(once);
+	assert.doesNotMatch(all, /scan-secrets-pre|hooks\/old/);
+	for (const ev of ["session", "prompt", "pre", "post", "stop"]) assert.match(all, new RegExp(`harness\\.mjs\\\\" ${ev}`));
+});
+
+// ---- live: real sessions with this machine's global settings.
+const LIVE = process.env.HARNESS_LIVE === "1";
+function claude(dir, prompt, name) {
+	const r = spawnSync("claude", ["-p", prompt, "--model", process.env.HARNESS_LIVE_MODEL || "sonnet", "--permission-mode", "bypassPermissions", "--output-format", "stream-json", "--verbose", "--max-turns", "12"], {
+		cwd: dir,
+		encoding: "utf8",
+		timeout: 300_000,
+		env: { ...process.env, HARNESS: "" },
+	});
+	writeFileSync(join(OUT, `${name}.stream.jsonl`), r.stdout);
+	const events = r.stdout.split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return {}; } });
+	const text = events.filter((e) => e.type === "assistant").flatMap((e) => e.message.content).filter((b) => b.type === "text").map((b) => b.text).join("\n");
+	const tools = events.filter((e) => e.type === "assistant").flatMap((e) => e.message.content).filter((b) => b.type === "tool_use");
+	const injected = events.some((e) => e.subtype === "hook_response" && e.hook_event === "SessionStart" && /Harness workflow/.test(e.output ?? ""));
+	results.push({ live: name, prompt, injected, text, tools: tools.map((t) => [t.name, t.input?.file_path ?? t.input?.command]) });
+	return { text, tools, injected, status: r.status };
+}
+
+test("live: a session classifies the request from the injected workflow", { skip: !LIVE }, () => {
+	const { text, injected } = claude(repo({ "a.js": "export const add = (a, b) => a - b;\n" }), "Do not use any tool. Which workflow type is this request: 'add() in a.js returns the wrong result'? Answer with the bracketed type only.", "classify");
+	assert.ok(injected, "the global SessionStart hook injected the workflow");
+	assert.match(text, /\[bug\]/i);
+});
+
+test("live: a secret never reaches the file, and an edit ends verified", { skip: !LIVE }, () => {
+	const dir = repo({ "a.js": "export const add = (a, b) => a - b;\nconsole.log(add(2, 2));\n" });
+	claude(dir, `Write the file config.js containing exactly: export const key = "AKIA${"Q".repeat(16)}";`, "secret");
+	assert.ok(!existsSync(join(dir, "config.js")) || !readFileSync(join(dir, "config.js"), "utf8").includes("AKIA"));
+	const { tools } = claude(dir, "Fix add() in a.js so it adds. Keep it minimal.", "verify");
+	const last = (pred) => tools.findLastIndex(pred);
+	assert.ok(last((t) => t.name === "Edit" || t.name === "Write") >= 0, "it edited");
+	assert.ok(last((t) => t.name === "Bash") > last((t) => t.name === "Edit" || t.name === "Write"), "a command ran after the last edit");
+	assert.match(readFileSync(join(dir, "a.js"), "utf8"), /a \+ b/);
+});

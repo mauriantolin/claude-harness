@@ -31,9 +31,9 @@ This machine holds several accounts (GitHub, Vercel, Neon, AWS, Google Cloud, Su
 |---|---|---|
 | _name_ | _gh account, vercel team, aws account…_ | _repos or folders_ |
 
-## Harness: per repository, never global
+## Harness: global
 
-Skills, hooks and plugins live in each repository, not in `~/.claude`: the global level holds only this file and the profiles. A repository brings Railly's loop and this machine's harness plugin with `harness init` (from `~/repos/claude-harness`), which writes its `.claude/settings.json`, Railly's kit in `.agents/verify/`, and `.agents/harness.md` and `.agents/routing.md`. Where a plugin skill and a repository skill claim the same surface, the repository's `routing.md` decides.
+`~/repos/claude-harness` is installed globally (`./install.sh`): every session gets its workflow by task type and its hooks (secrets, immutable records, routes, formatting, verify-before-done, `heavy`). Edits there are live at once; `npm run check` there says whether every `settings.json`, Orca's profiles included, still carries the hooks. A repository's `CLAUDE.md`, `.agents/harness.md` and `.agents/routing.md` win over the global workflow; where a plugin skill and a repository skill claim the same surface, `routing.md` decides.
 
 ## Testing
 
@@ -41,7 +41,7 @@ Skills, hooks and plugins live in each repository, not in `~/.claude`: the globa
 - Highly prefer E2E tests as the sole testing mechanism. Use them to verify complex features work. At the end of E2E tests, produce a verifiable and repeatable artifact.
 - If you must test a system in isolation, first write down all the ways it could fail, then write the code.
 - Low-signal unit tests (ones that wouldn't catch a real bug the E2E tests miss) are deleted, not kept. When a skill or stage asks for test strength or proof, satisfy it with E2E tests and their artifacts before reaching for unit tests.
-- Tests, type-checks and builds go through `heavy`, a machine-wide queue (the harness plugin's `heavy-gate` hook wraps them; elsewhere prefix them yourself: `heavy pnpm test`). A command that takes a while to start is waiting for a slot or free memory: do not cancel or retry it, and give long suites a generous timeout or `run_in_background`. `heavy status` shows the queue. While iterating, run only the related tests.
+- Tests, type-checks and builds go through `heavy`, a machine-wide queue (the global `heavy-gate` hook wraps them; outside Claude Code prefix them yourself: `heavy pnpm test`). A command that takes a while to start is waiting for a slot or free memory: do not cancel or retry it, and give long suites a generous timeout or `run_in_background`. `heavy status` shows the queue. While iterating, run only the related tests.
 
 ## This machine
 

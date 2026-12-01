@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs the machine half of heavy-gate: `heavy` (a machine-wide queue for tests, type-checks
 # and builds) and `heavy-guard` (a user service that kills the largest test process when free
-# memory runs out). The Claude Code half is the harness plugin's heavy-gate hook, which is a no-op
+# memory runs out). The Claude Code half is the harness's global heavy-gate hook, which is a no-op
 # on a machine without `heavy`.
 #
 #   machine/heavy-gate/install.sh              install or update (re-runnable)
