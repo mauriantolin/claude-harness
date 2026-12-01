@@ -53,5 +53,10 @@
 		"event": "PostToolUse",
 		"matcher": "Edit|Write|MultiEdit",
 		"timeout": 10
+	},
+	"heavy-gate": {
+		"event": "PreToolUse",
+		"matcher": "Bash",
+		"timeout": 10
 	}
 }

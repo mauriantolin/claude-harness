@@ -1,0 +1,12 @@
+{
+ "level": 53,
+ "swap_mb": 10775.5,
+ "node_mb": 317,
+ "top_candidates": [
+  {
+   "rss_mb": 8,
+   "pid": 977441,
+   "cmd": "/tmp/claude-1000/-home-mauri-repos-config-tailscale/043cfa86-f72e-4e5d-8dbb-4ecf8c0b1d3e/scratchpad/"
+  }
+ ]
+}

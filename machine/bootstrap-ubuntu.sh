@@ -154,6 +154,10 @@ for m in anthropics/claude-plugins-official Railly/skills mauriantolin/claude-ha
 	claude plugin marketplace add "$m" >/dev/null 2>&1 || true
 done
 
+# Tests and builds of parallel agents queue machine-wide instead of exhausting RAM together; the
+# harness plugin's heavy-gate hook sends them through `heavy` (machine/heavy-gate/install.sh).
+bash "$REPO/machine/heavy-gate/install.sh"
+
 step "pending (run these yourself)"
 pending+=(
 	"claude   y adentro /login"

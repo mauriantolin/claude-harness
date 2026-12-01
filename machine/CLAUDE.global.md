@@ -41,6 +41,7 @@ Skills, hooks and plugins live in each repository, not in `~/.claude`: the globa
 - Highly prefer E2E tests as the sole testing mechanism. Use them to verify complex features work. At the end of E2E tests, produce a verifiable and repeatable artifact.
 - If you must test a system in isolation, first write down all the ways it could fail, then write the code.
 - Low-signal unit tests (ones that wouldn't catch a real bug the E2E tests miss) are deleted, not kept. When a skill or stage asks for test strength or proof, satisfy it with E2E tests and their artifacts before reaching for unit tests.
+- Tests, type-checks and builds go through `heavy`, a machine-wide queue (the harness plugin's `heavy-gate` hook wraps them; elsewhere prefix them yourself: `heavy pnpm test`). A command that takes a while to start is waiting for a slot or free memory: do not cancel or retry it, and give long suites a generous timeout or `run_in_background`. `heavy status` shows the queue. While iterating, run only the related tests.
 
 ## This machine
 

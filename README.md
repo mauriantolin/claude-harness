@@ -56,6 +56,7 @@ contract ──► [loop-bindings: read .agents/harness.md] ──► route ─�
 | `scan-secrets-pre`, `scan-secrets` | Pre/PostToolUse(Write\|Edit) hooks | Block a high-confidence secret before and after it lands in a file git would commit. |
 | `guard-immutable-docs` | PreToolUse(Write\|Edit) hook | Refuses edits under `archive/` and to an accepted ADR. |
 | `format-touched` | PostToolUse(Write\|Edit) hook | Formats the touched file with the repository's own prettier (or shfmt), honoring its ignore files. |
+| `heavy-gate` | PreToolUse(Bash) hook | Wraps tests, type-checks and builds (jest, vitest, tsc, playwright, `pnpm test\|build\|lint`…) in `heavy`, the machine-wide queue from [machine/heavy-gate](machine/heavy-gate/install.sh), so parallel agents take turns instead of exhausting RAM together; `heavy-guard` kills the largest test process below 10% free. A no-op where `heavy` is not installed. Adapted from [heavy-gate](https://github.com/LautaroAcosta/heavy-gate) (MIT). |
 
 Every hook honors an off switch (`HARNESS_<NAME>=off`), which is how an eval measures it against
 the same suite without it.
