@@ -163,16 +163,18 @@ export function bashWrites(command, cwd) {
 	return [...new Set(paths.map((t) => resolve(cwd, t)))];
 }
 
-// A subagent is judged by its own transcript: a skill the orchestrator loaded is not in its context.
-function ownTranscript(main, agentId) {
-	if (!main || !agentId) return main;
+// Subagent transcripts sit beside the session's: subagents/agent-<id>.jsonl, or for a Workflow's
+// agents subagents/workflows/<run>/agent-<id>.jsonl.
+function subagentFiles(main) {
+	if (!main) return [];
 	const base = join(main.replace(/\.jsonl$/, ""), "subagents");
-	const direct = join(base, `agent-${agentId}.jsonl`);
-	if (existsSync(direct)) return direct;
 	const runs = join(base, "workflows");
-	for (const run of existsSync(runs) ? readdirSync(runs) : []) if (existsSync(join(runs, run, `agent-${agentId}.jsonl`))) return join(runs, run, `agent-${agentId}.jsonl`);
-	return main;
+	const dirs = [base, ...(existsSync(runs) ? readdirSync(runs).map((r) => join(runs, r)) : [])];
+	return dirs.flatMap((d) => (existsSync(d) ? readdirSync(d).filter((f) => f.endsWith(".jsonl")).map((f) => join(d, f)) : []));
 }
+
+// A subagent is judged by its own transcript: a skill the orchestrator loaded is not in its context.
+const ownTranscript = (main, agentId) => (agentId && subagentFiles(main).find((f) => basename(f) === `agent-${agentId}.jsonl`)) || main;
 
 export function routeBlock(files, transcript) {
 	let loaded = null;
@@ -245,16 +247,20 @@ export function unverifiedEdit(transcript) {
 }
 
 // Every reason the session may not end yet, joined, so one block covers them all.
-export function stopReason(input, root, transcript, runFresh) {
+// `delegated` is the subagents' transcripts: an implementer subagent's edits are this session's change.
+// A Railly contract is checked only when the session changed something: a contract left from earlier
+// work must not trap a session that only read, or worked outside the repository.
+export function stopReason(input, root, transcript, runFresh, delegated = "") {
 	if (input.stop_hook_active) return null;
 	const why = [];
 	const kit = root && join(root, ".agents", "verify");
 	const railly = kit && existsSync(join(kit, "fresh.sh"));
-	if (on("VERIFY") && railly && existsSync(join(kit, "contract.md"))) {
+	const edited = toolUses(transcript).some(isEdit) || toolUses(delegated).some(isEdit);
+	if (on("VERIFY") && railly && edited && existsSync(join(kit, "contract.md"))) {
 		const r = runFresh(kit);
 		if (r.status !== 0)
 			why.push(`verify-before-done: ${(r.stderr || r.stdout || "").trim() || `fresh.sh exited ${r.status}`}\nRun \`bash .agents/verify/observe.sh <feature>\` for each contract feature not observed on this tree, or name the gap and why; do not claim done.`);
-	} else if (on("VERIFY") && railly && existsSync(join(root, ".agents", "harness.md")) && toolUses(transcript).some(isEdit))
+	} else if (on("VERIFY") && railly && edited && !existsSync(join(kit, "contract.md")) && existsSync(join(root, ".agents", "harness.md")))
 		why.push("verify-before-done: this session edited files and .agents/verify/contract.md does not exist. This repository takes changes through Railly's loop: write the contract (Skill(experimental:contract)), observe each item, then gate. If the edit was not a change to deliver, say so plainly instead of claiming done.");
 	else if (on("VERIFY") && unverifiedEdit(transcript))
 		why.push("verify-before-done: code was edited after the last command that could have checked it. Run the check your task type's row names (repro, test, E2E, build, dry-run) and read its output, or say plainly why none applies.");
@@ -265,7 +271,7 @@ export function stopReason(input, root, transcript, runFresh) {
 
 function stop(input) {
 	const root = git(input.cwd || process.cwd(), "rev-parse", "--show-toplevel");
-	const why = stopReason(input, root, read(input.transcript_path), (kit) => spawnSync("bash", [join(kit, "fresh.sh")], { cwd: root, encoding: "utf8", timeout: 80_000 }));
+	const why = stopReason(input, root, read(input.transcript_path), (kit) => spawnSync("bash", [join(kit, "fresh.sh")], { cwd: root, encoding: "utf8", timeout: 80_000 }), subagentFiles(input.transcript_path).map(read).join("\n"));
 	if (why) process.stdout.write(`${JSON.stringify({ decision: "block", reason: why })}\n`);
 }
 

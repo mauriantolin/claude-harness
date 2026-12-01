@@ -16,6 +16,7 @@
 //   format      16. the repository's prettier is not run on the touched file
 //   stop        17. a session that only read is blocked   18. a code edit with no command after it ends
 //               19. `git status` counts as a check   20. a docs-only edit is blocked   21. stop_hook_active loops   26. an edit a hook denied counts as an edit
+//               29. a stale contract blocks a session that changed nothing   30. a subagent's edit is not counted
 //               27. code edited without the untangle pass ends   28. two missing steps cost two blocks
 //               22. a failing fresh.sh with a contract lets the session end
 //   settings    23. apply is not idempotent   24. Orca's hooks or other keys are lost   25. old harness hooks survive
@@ -178,9 +179,17 @@ test("stop blocks only an unverified code edit, once (17-22)", () => {
 	writeFileSync(deniedEdit, `${JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "w1", name: "Write", input: { file_path: join(dir, "c.js") } }] } })}\n${JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "w1", is_error: true, content: "PreToolUse:Write hook error" }] } })}\n`);
 	assert.equal(stop(deniedEdit), null);
 	const kit = repo({ ".agents/verify/fresh.sh": "echo 'feature login: no observation' >&2; exit 1\n", ".agents/verify/contract.md": "# c\n" });
-	const r = run("stop", { cwd: kit, transcript_path: transcript(kit, ["Bash", { command: "pnpm test" }]) });
+	// A contract left from earlier work does not trap a session that changed nothing (seen live: a
+	// session that only logged a profile in was blocked on another change's "check landing").
+	assert.equal(run("stop", { cwd: kit, transcript_path: transcript(kit, ["Bash", { command: "perfil bot login gh" }]) }), null);
+	const r = run("stop", { cwd: kit, transcript_path: transcript(kit, ["Edit", { file_path: join(kit, "a.js") }], ["Skill", { skill: "untangle-codebase" }], ["Bash", { command: "pnpm test" }]) });
 	assert.ok(blocked(r));
 	assert.match(r.reason, /feature login/);
+	// An edit made by a subagent is this session's change too.
+	const main = transcript(kit, ["Agent", { prompt: "implement" }], ["Bash", { command: "pnpm test" }]);
+	mkdirSync(join(main.replace(/\.jsonl$/, ""), "subagents"), { recursive: true });
+	writeFileSync(join(main.replace(/\.jsonl$/, ""), "subagents", "agent-x.jsonl"), line(["Edit", { file_path: join(kit, "a.js") }]));
+	assert.match(run("stop", { cwd: kit, transcript_path: main })?.reason ?? "", /feature login/);
 });
 
 test("settings: idempotent, keeps foreign hooks and keys, replaces old harness hooks (23-25)", () => {
