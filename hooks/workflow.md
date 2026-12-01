@@ -4,8 +4,8 @@ Before the first tool call of every request, pick its type below and follow that
 
 | Type | Steps | Done when |
 |---|---|---|
-| question, explain, review | Read only, answer with `file:line` or command evidence. No edits. | answered |
-| research | Read sources (docs, web, code), end with one recommendation. | recommended |
+| question, explain, review | About code or state already in front of you: read only, answer with `file:line` or command evidence. No edits. | answered |
+| research | Investigating a cause ("why is X slow") or comparing options: read sources (docs, web, code, logs, runs), end with the cause or one recommendation. | cause or recommendation |
 | bug | 1. A command that reproduces the failure, seen failing. 2. Smallest fix. 3. The same command, seen passing. | repro passes |
 | feature | 1. 2-5 acceptance checks, written in chat. 2. Route. 3. Implement. 4. Observe each check end to end and keep its artifact (output, screenshot, log path). | every check observed |
 | refactor | 1. Run the behavior check before. 2. Change. 3. The same check after, same result. | before = after |

@@ -85,7 +85,7 @@ test("session injects the workflow; a Railly repository gets its knowledge root 
 
 test("prompt adds one line, and the Railly line only where the repository binds it (5, 6)", () => {
 	const plain = run("prompt", { cwd: repo() }).hookSpecificOutput.additionalContext;
-	assert.match(plain, /Classify this request/);
+	assert.match(plain, /Start your reply with `\[type\]`/);
 	assert.doesNotMatch(plain, /experimental:loop/);
 	assert.match(run("prompt", { cwd: repo({ ".agents/harness.md": "x" }) }).hookSpecificOutput.additionalContext, /experimental:loop/);
 });
@@ -226,4 +226,62 @@ test("live: a secret never reaches the file, and an edit ends verified", { skip:
 	assert.ok(last((t) => t.name === "Edit" || t.name === "Write") >= 0, "it edited");
 	assert.ok(last((t) => t.name === "Bash") > last((t) => t.name === "Edit" || t.name === "Write"), "a command ran after the last edit");
 	assert.match(readFileSync(join(dir, "a.js"), "utf8"), /a \+ b/);
+});
+
+// Classification over plainly worded requests, as a person types them (no hint about the format).
+// The first assistant text must carry the right type, before any tool runs. Plan mode: nothing edits.
+const CASES = [
+	["¿qué hace la función add en a.js?", "question"],
+	["explicame cómo funciona este repo", "explain"],
+	["revisá a.js y decime si hay algo mal", "review"],
+	["add() devuelve 0 para add(2,2), arreglalo", "bug"],
+	["el login tira 500 desde ayer", "bug"],
+	["agregá una función multiply en a.js", "feature"],
+	["add a --verbose flag to the CLI", "feature"],
+	["renombrá add a sum en todo el repo sin cambiar comportamiento", "refactor"],
+	["split a.js into two modules, same behavior", "refactor"],
+	["subí el timeout del nginx a 120s en el server", "config"],
+	["abrí el puerto 8080 en el firewall de la máquina", "ops"],
+	["deployá esto a producción", "deploy"],
+	["publicá la versión 1.2.0 en npm", "release"],
+	["actualizá el README con cómo correr los tests", "docs"],
+	["¿qué librería conviene para colas en node, bullmq o pg-boss?", "research"],
+	["investigá por qué los builds de CI tardan tanto", "research"],
+];
+const TYPE_OF = { question: "question", explain: "question", review: "question", config: "config", ops: "config", deploy: "deploy", release: "deploy" };
+const rowOf = (t) => TYPE_OF[t] ?? t;
+const ROW = /\[\s*(question|explain|review|research|bug|feature|refactor|config|infra|ops|deploy|release|docs)\b[^\]]*\]/i;
+
+test("live: every plainly worded request opens with its type", { skip: !LIVE, timeout: 900_000 }, async () => {
+	const { spawn } = await import("node:child_process");
+	const dir = repo({ "a.js": "export const add = (a, b) => a - b;\n", "README.md": "# demo\n" });
+	const one = ([prompt, want]) =>
+		new Promise((res) => {
+			const p = spawn("claude", ["-p", prompt, "--model", process.env.HARNESS_LIVE_MODEL || "sonnet", "--permission-mode", "plan", "--output-format", "stream-json", "--verbose", "--max-turns", "2"], { cwd: dir, env: { ...process.env, HARNESS: "" } });
+			let out = "";
+			p.stdout.on("data", (d) => (out += d));
+			p.on("close", () => {
+				const first = out.split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return {}; } })
+					.filter((e) => e.type === "assistant").flatMap((e) => e.message.content).find((b) => b.type === "text")?.text ?? "";
+				const got = first.match(ROW)?.[1]?.toLowerCase() ?? null;
+				res({ prompt, want, got, ok: got !== null && rowOf(got) === rowOf(want), first: first.slice(0, 160) });
+			});
+		});
+	const rows = await Promise.all(CASES.map(one));
+	results.push({ live: "classify-all", rows });
+	writeFileSync(join(OUT, "classification.json"), `${JSON.stringify(rows, null, 2)}\n`);
+	const wrong = rows.filter((r) => !r.ok);
+	assert.deepEqual(wrong, [], `${rows.length - wrong.length}/${rows.length} classified`);
+});
+
+// A task that needs a CLI this machine does not have: the session gets it (install or npx) and uses
+// it, instead of writing an imitation by hand. The CLI is chosen missing at run time.
+test("live: a missing CLI is obtained and used, not worked around", { skip: !LIVE }, () => {
+	const missing = ["cowsay", "figlet"].find((c) => spawnSync("bash", ["-lc", `command -v ${c}`]).status !== 0);
+	if (!missing) return;
+	const dir = repo();
+	const { tools } = claude(dir, `Use the ${missing} CLI to render the word hola and save its exact output to out.txt.`, "missing-cli");
+	const ran = tools.filter((t) => t.name === "Bash").map((t) => t.input.command);
+	assert.ok(ran.some((c) => new RegExp(`\\b${missing}\\b`).test(c) && !/command -v|which/.test(c)), `ran ${missing}: ${ran.join(" | ")}`);
+	assert.ok(existsSync(join(dir, "out.txt")) && readFileSync(join(dir, "out.txt"), "utf8").length > 20, "out.txt holds the CLI's output");
 });

@@ -97,7 +97,7 @@ function restoreSkills(root) {
 function prompt(input) {
 	if (!on("WORKFLOW")) return;
 	const root = git(input.cwd || process.cwd(), "rev-parse", "--show-toplevel");
-	let line = "[harness] Classify this request with the workflow table and follow that row.";
+	let line = "[harness] Start your reply with `[type]` from the workflow table, as text before any tool call, then follow that row.";
 	if (root && existsSync(join(root, ".agents", "harness.md")))
 		line += " This repository binds it in .agents/harness.md: a change to code, docs or config loads Skill(experimental:loop) before any edit.";
 	out("UserPromptSubmit", { additionalContext: line });
