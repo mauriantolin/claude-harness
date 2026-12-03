@@ -37,7 +37,7 @@ import { after, test } from "node:test";
 const STATE = mkdtempSync(join(tmpdir(), "harness-state-"));
 process.env.HARNESS_STATE_DIR = STATE;
 import { fileURLToPath } from "node:url";
-import { apply } from "../machine/settings.mjs";
+import { apply, current } from "../machine/settings.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HOOK = join(HERE, "harness.mjs");
@@ -317,6 +317,13 @@ test("settings: idempotent, keeps foreign hooks and keys, replaces old harness h
 	const all = JSON.stringify(once);
 	assert.doesNotMatch(all, /scan-secrets-pre|hooks\/old/);
 	for (const ev of ["session", "prompt", "pre", "post", "stop"]) assert.match(all, new RegExp(`harness\\.mjs\\\\" ${ev}`));
+	// Orca moving its own group ahead of ours is still current; dropping one of ours is not.
+	const reordered = structuredClone(once);
+	reordered.hooks.PostToolUse.reverse();
+	assert.ok(current(reordered));
+	const missing = structuredClone(once);
+	missing.hooks.Stop = missing.hooks.Stop.filter((g) => !JSON.stringify(g).includes("harness.mjs"));
+	assert.ok(!current(missing));
 });
 
 // ---- live: real sessions with this machine's global settings.

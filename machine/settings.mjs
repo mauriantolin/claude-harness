@@ -55,7 +55,14 @@ export function apply(settings) {
 	return { ...settings, ...KEYS, hooks };
 }
 
-const current = (settings) => JSON.stringify(apply(structuredClone(settings))) === JSON.stringify(settings);
+// Order-blind: Orca rewrites its own profile's settings.json and puts its hook first, which changes
+// nothing that runs; comparing the raw text made every --check after that report STALE.
+const canon = (settings) =>
+	JSON.stringify({
+		...settings,
+		hooks: Object.fromEntries(Object.entries(settings.hooks ?? {}).map(([event, groups]) => [event, groups.map((g) => JSON.stringify(g)).sort()])),
+	});
+export const current = (settings) => canon(apply(structuredClone(settings))) === canon(settings);
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	let stale = 0;
