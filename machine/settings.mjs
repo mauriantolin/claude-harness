@@ -23,8 +23,12 @@ const HOOKS = {
 	PostToolUse: [["Write|Edit|MultiEdit", `${H} post`, 30]],
 	Stop: [["", `${H} stop`, 90]],
 };
-// Ours, from this run or any earlier layout (global hooks of v0.1, a checkout elsewhere).
-const OURS = /claude-harness\/hooks\/|\.claude\/hooks\/(?:factory-loop-checkpoints|railly-root-worktree|restore-repo-skills|scan-secrets(?:-pre)?|guard-immutable-docs|format-touched)\./;
+// Ours, from this run or any earlier layout (global hooks of v0.1, a checkout elsewhere, this
+// checkout under another name such as a worktree).
+const OURS = new RegExp(`${REPO.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/hooks/|claude-harness/hooks/|\\.claude/hooks/(?:factory-loop-checkpoints|railly-root-worktree|restore-repo-skills|scan-secrets(?:-pre)?|guard-immutable-docs|format-touched)\\.`);
+// Settings the harness owns in every file. Compacting at 200k instead of near the model's full
+// window: in Nov-Dec 2026, 78% of the tokens went to turns whose context passed 200k.
+const KEYS = { autoCompactWindow: 200_000 };
 
 export function files(home = homedir()) {
 	const list = new Set([join(home, ".claude", "settings.json")]);
@@ -48,7 +52,7 @@ export function apply(settings) {
 	for (const [event, entries] of Object.entries(HOOKS))
 		for (const [matcher, command, timeout] of entries)
 			(hooks[event] ??= []).push({ ...(matcher && { matcher }), hooks: [{ type: "command", command, timeout }] });
-	return { ...settings, hooks };
+	return { ...settings, ...KEYS, hooks };
 }
 
 const current = (settings) => JSON.stringify(apply(structuredClone(settings))) === JSON.stringify(settings);

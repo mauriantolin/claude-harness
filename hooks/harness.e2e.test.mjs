@@ -5,14 +5,18 @@
 //
 // Ways it can fail, written before the tests:
 //   any event   1. a broken or empty payload makes it print or exit non-zero   2. HARNESS=off is ignored
-//   session     3. the workflow is not injected   4. a Railly repository gets no RAILLY_SKILLS_REPO
-//   prompt      5. no classification line   6. the Railly line leaks into a repository without .agents/harness.md
+//   session     3. the workflow is not injected   4. a repository with .agents/ gets Railly's knowledge markers
+//   prompt      5. no classification line   6. the entrega line leaks into a repository without .agents/harness.md
 //   secrets     7. a key in Write, Edit or MultiEdit gets through (anthropic, aws, github, private key)
 //               8. a gitignored file, an .example or a ${VAR} database URL is refused (false positive)
 //   immutable   9. an edit under archive/ or to an accepted ADR passes   10. a proposed ADR is refused
 //   route       11. a routed path is edited without its owner   12. a plugin-qualified load is not counted
+//               33. an owner skill on disk is refused instead of handed   34. it is handed twice to one agent
 //               13. a subagent is judged by the orchestrator's transcript   14. `sed -i` on a routed path passes
 //               15. a read-only command (`cat`, `grep`) on a routed path is refused
+//   bashwrite   35. sed -i, a redirect or an inline python write to a tracked file passes
+//               36. a write to an untracked file, /tmp or a read is refused
+//   poll        37. sleep > 5 s or a gh loop passes   38. a short sleep or gh --watch is refused
 //   format      16. the repository's prettier is not run on the touched file
 //   stop        17. a session that only read is blocked   18. a code edit with no command after it ends
 //               19. `git status` counts as a check   20. a docs-only edit is blocked   21. stop_hook_active loops   26. an edit a hook denied counts as an edit
@@ -20,6 +24,9 @@
 //               31. the contract is looked up in the cwd's repository, not the edited one   32. same, reversed
 //               27. code edited without the untangle pass ends   28. two missing steps cost two blocks
 //               22. a failing fresh.sh with a contract lets the session end
+//   entrega     39. hecho.sh 10 lets the session end   40. hecho.sh 20 blocks, or leaves no wake request
+//               41. hecho.sh runs on main   42. a declared delivery with no edit yet is not judged
+//               43. a contract whose surface the edits never touch blocks the session
 //   settings    23. apply is not idempotent   24. Orca's hooks or other keys are lost   25. old harness hooks survive
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -27,6 +34,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
+const STATE = mkdtempSync(join(tmpdir(), "harness-state-"));
+process.env.HARNESS_STATE_DIR = STATE;
 import { fileURLToPath } from "node:url";
 import { apply } from "../machine/settings.mjs";
 
@@ -75,22 +84,19 @@ test("broken payloads and the off switch produce nothing (1, 2)", () => {
 	assert.equal(run("session", { cwd: tmpdir() }, { HARNESS: "off" }), null);
 });
 
-test("session injects the workflow; a Railly repository gets its knowledge root (3, 4)", () => {
+test("session injects the workflow and no Railly knowledge root (3, 4)", () => {
 	const plain = run("session", { cwd: tmpdir() });
 	assert.match(plain.hookSpecificOutput.additionalContext, /\| bug \|/);
 	const dir = repo({ ".agents/harness.md": "# binding\n" });
-	const env = join(dir, "env");
-	writeFileSync(env, "");
-	run("session", { cwd: dir }, { CLAUDE_ENV_FILE: env });
-	assert.match(readFileSync(env, "utf8"), /RAILLY_SKILLS_REPO='.*\.agents\/knowledge'/);
-	assert.ok(existsSync(join(dir, ".agents/knowledge/foundry/maturity.json")));
+	run("session", { cwd: dir });
+	assert.ok(!existsSync(join(dir, ".agents/knowledge")));
 });
 
-test("prompt adds one line, and the Railly line only where the repository binds it (5, 6)", () => {
+test("prompt adds one line, and the entrega line only where the repository binds it (5, 6)", () => {
 	const plain = run("prompt", { cwd: repo() }).hookSpecificOutput.additionalContext;
 	assert.match(plain, /Start your reply with `\[type\]`/);
-	assert.doesNotMatch(plain, /experimental:loop/);
-	assert.match(run("prompt", { cwd: repo({ ".agents/harness.md": "x" }) }).hookSpecificOutput.additionalContext, /experimental:loop/);
+	assert.doesNotMatch(plain, /entrega/);
+	assert.match(run("prompt", { cwd: repo({ ".agents/harness.md": "x" }) }).hookSpecificOutput.additionalContext, /Skill\(entrega\)/);
 });
 
 test("secrets are refused in every edit tool, and only where git would commit them (7, 8)", () => {
@@ -141,6 +147,83 @@ test("route-guard blocks a routed edit until this agent loaded the owner (11-15)
 	assert.ok(denied(bash("echo 'select 2;' > src/db/q.sql")));
 	assert.equal(bash("cat src/db/q.sql"), null);
 	assert.equal(bash("grep select src/db/q.sql"), null);
+});
+
+test("route hands the owner skill once instead of refusing, when it is on disk (33, 34)", () => {
+	const dir = repo({ ".agents/routing.md": "```routes\nsrc/db/* :: postgres-senior\n```\n", ".claude/skills/postgres-senior/SKILL.md": "# Postgres\nAlways CONCURRENTLY.\n" });
+	const t = transcript(dir);
+	const edit = (session_id, agent_id) => run("pre", { cwd: dir, session_id, agent_id, tool_name: "Edit", transcript_path: t, tool_input: { file_path: join(dir, "src/db/q.sql"), old_string: "1", new_string: "2" } });
+	const first = edit("s-route");
+	assert.ok(!denied(first));
+	assert.match(first.hookSpecificOutput.additionalContext, /Always CONCURRENTLY/);
+	assert.equal(edit("s-route"), null);
+	assert.match(edit("s-route", "sub1")?.hookSpecificOutput?.additionalContext ?? "", /Always CONCURRENTLY/);
+});
+
+function committed(files, branch = "feat") {
+	const dir = repo(files);
+	const g = (...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir });
+	g("add", "-A");
+	g("commit", "-qm", "init");
+	g("checkout", "-qb", branch);
+	return dir;
+}
+
+test("a tracked file is changed with Edit or Write, not rewritten from the shell (35, 36)", () => {
+	const dir = committed({ "a.js": "const a = 1;\n" });
+	const bash = (command, env) => run("pre", { cwd: dir, tool_name: "Bash", tool_input: { command } }, env);
+	assert.ok(denied(bash("sed -i 's/1/2/' a.js")));
+	assert.ok(denied(bash("echo 'x' >> a.js")));
+	assert.ok(denied(bash("perl -pi -e 's/1/2/' a.js")));
+	assert.ok(denied(bash("python3 - <<'EOF'\np='a.js'\ns=open(p).read()\nopen(p,'w').write(s.replace('1','2'))\nEOF")));
+	assert.ok(denied(bash("cat a.js | tee a.js")));
+	assert.equal(bash("echo hi > notes.txt"), null);
+	assert.equal(bash("pnpm test > /tmp/out.log 2>&1"), null);
+	assert.equal(bash("cat a.js && grep a a.js"), null);
+	assert.equal(bash("sed -i 's/1/2/' a.js", { HARNESS_BASHWRITE: "off" }), null);
+});
+
+test("waiting by sleeping or by looping gh is refused; one blocking wait is not (37, 38)", () => {
+	const bash = (command) => run("pre", { cwd: tmpdir(), tool_name: "Bash", tool_input: { command } });
+	assert.ok(denied(bash("sleep 30 && gh pr checks 12")));
+	assert.ok(denied(bash("while true; do gh pr checks 12 | grep pending || break; done")));
+	assert.ok(denied(bash("for i in 1 2 3; do gh run list -L 1; done")));
+	assert.equal(bash("sleep 2"), null);
+	assert.equal(bash("gh pr checks 12 --watch --fail-fast"), null);
+	assert.equal(bash("gh pr checks 12"), null);
+});
+
+test("a repository's hecho.sh decides when a delivery is done (39-42)", () => {
+	const hecho = '#!/usr/bin/env bash\ncase "$(cat .agents/estado)" in hecho) exit 0;; siguiente) echo "siguiente: abrir el PR a preprod"; exit 10;; esperando) echo "esperando: ci 123 (CI corre en el PR)"; exit 20;; esac\n';
+	const dir = committed({ ".agents/hecho.sh": hecho, ".agents/estado": "hecho" });
+	const set = (s) => writeFileSync(join(dir, ".agents/estado"), s);
+	const stop = (t, session_id = "s-entrega") => run("stop", { cwd: dir, session_id, transcript_path: t });
+	const done = transcript(dir, ["Edit", { file_path: join(dir, "a.js") }], ["Skill", { skill: "untangle-codebase" }]);
+	assert.equal(stop(done), null);
+	set("siguiente");
+	const next = stop(done);
+	assert.equal(next?.decision, "block");
+	assert.match(next.reason, /siguiente: abrir el PR a preprod/);
+	set("esperando");
+	assert.equal(stop(done, "s-espera"), null);
+	const req = JSON.parse(readFileSync(join(STATE, "despertar", "s-espera.json"), "utf8"));
+	assert.equal(req.evento, "ci");
+	assert.equal(req.id, "123");
+	assert.equal(req.rama, "feat");
+	// Declared with Skill(entrega) and no edit yet: judged all the same.
+	set("siguiente");
+	assert.equal(stop(transcript(dir, ["Skill", { skill: "entrega" }]))?.decision, "block");
+	assert.equal(stop(transcript(dir, ["Read", { file_path: "a.js" }])), null);
+	// On a landing branch hecho.sh is not the judge.
+	spawnSync("git", ["checkout", "-qb", "preprod"], { cwd: dir });
+	assert.equal(stop(transcript(dir, ["Edit", { file_path: join(dir, "a.js") }], ["Skill", { skill: "untangle-codebase" }], ["Bash", { command: "pnpm test" }])), null);
+});
+
+test("a contract whose surface the edits never touch belongs to other work (43)", () => {
+	const kit = repo({ ".agents/verify/fresh.sh": "echo 'feature cobro: no observation' >&2; exit 1\n", ".agents/verify/contract.md": "# c\n## Change surface\n- surface: src/billing/*\n" });
+	const t = (f) => transcript(kit, ["Edit", { file_path: join(kit, f) }], ["Skill", { skill: "untangle-codebase" }], ["Bash", { command: "pnpm test" }]);
+	assert.equal(run("stop", { cwd: kit, transcript_path: t("src/other.js") }), null);
+	assert.match(run("stop", { cwd: kit, transcript_path: t("src/billing/x.js") })?.reason ?? "", /feature cobro/);
 });
 
 test("post formats the touched file with the repository's prettier (16)", () => {
@@ -198,7 +281,7 @@ test("Railly's contract is the one of the edited repository, not of the session'
 	// existed, and was blocked 20+ times for "contract.md does not exist" in the main checkout.
 	const main = repo({ ".agents/harness.md": "x", ".agents/verify/fresh.sh": "exit 0\n" });
 	const wt = repo({ ".agents/harness.md": "x", ".agents/verify/fresh.sh": "echo 'feature tablas: no observation' >&2; exit 1\n", ".agents/verify/contract.md": "# c\n" });
-	const done = (file) => transcript(main, ["Write", { file_path: file }], ["Skill", { skill: "untangle-codebase" }], ["Bash", { command: "pnpm test" }]);
+	const done = (file) => transcript(main, ["Skill", { skill: "entrega" }], ["Write", { file_path: file }], ["Skill", { skill: "untangle-codebase" }], ["Bash", { command: "pnpm test" }]);
 	const r = run("stop", { cwd: main, transcript_path: done(join(wt, "src/t.tsx")) });
 	assert.match(r?.reason ?? "", /feature tablas/);
 	assert.doesNotMatch(r.reason, /does not exist/);

@@ -3,14 +3,17 @@
 //   node hooks/harness.mjs <session|prompt|pre|post|stop>   (payload on stdin)
 // It never throws at Claude Code: a broken payload or a bug ends in exit 0 with no output.
 // HARNESS=off disables all of it (and HARNESS_<PART>=off one part: WORKFLOW, ROUTE, SECRETS,
-// IMMUTABLE, FORMAT, VERIFY, UNTANGLE).
+// IMMUTABLE, BASHWRITE, POLL, FORMAT, VERIFY, ENTREGA, UNTANGLE).
 
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { git, hecho } from "../bin/lib/repo.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+const STATE = process.env.HARNESS_STATE_DIR || join(homedir(), ".local/state/claude-harness");
 const on = (part) => process.env.HARNESS !== "off" && process.env[`HARNESS_${part}`] !== "off";
 const read = (f) => {
 	try {
@@ -18,10 +21,6 @@ const read = (f) => {
 	} catch {
 		return "";
 	}
-};
-const git = (cwd, ...args) => {
-	const r = spawnSync("git", args, { cwd, encoding: "utf8" });
-	return r.status === 0 ? r.stdout.trim() : null;
 };
 const nearestDir = (p) => {
 	let d = p;
@@ -60,25 +59,9 @@ const isEdit = (u) => EDIT_TOOLS.has(u.name);
 const editPath = (u) => u.input.file_path ?? u.input.notebook_path;
 const isCodeEdit = (u) => isEdit(u) && typeof editPath(u) === "string" && !DOC.test(editPath(u));
 
-// ---- session: the workflow, the repository's binding, Railly's knowledge root, locked skills.
+// ---- session: the workflow and the repository's locked skills.
 function session(input) {
 	const root = git(input.cwd || process.cwd(), "rev-parse", "--show-toplevel");
-	if (root && existsSync(join(root, ".agents"))) {
-		const k = join(root, ".agents", "knowledge");
-		const markers = {
-			"foundry/maturity.json": '{\n\t"schema_version": 1,\n\t"skills": {}\n}\n',
-			".claude-plugin/marketplace.json": '{\n\t"name": "knowledge",\n\t"owner": { "name": "local" },\n\t"plugins": []\n}\n',
-			"cases/.gitkeep": "",
-			"foundry/runs/review-gate/.gitkeep": "",
-		};
-		for (const [p, body] of Object.entries(markers)) {
-			const f = join(k, p);
-			if (existsSync(f)) continue;
-			mkdirSync(dirname(f), { recursive: true });
-			writeFileSync(f, body);
-		}
-		if (process.env.CLAUDE_ENV_FILE) appendFileSync(process.env.CLAUDE_ENV_FILE, `export RAILLY_SKILLS_REPO='${k}'\n`);
-	}
 	if (root) restoreSkills(root);
 	if (on("WORKFLOW")) out("SessionStart", { additionalContext: read(join(HERE, "workflow.md")).trim() });
 }
@@ -110,7 +93,7 @@ function prompt(input) {
 	const root = git(input.cwd || process.cwd(), "rev-parse", "--show-toplevel");
 	let line = "[harness] Start your reply with `[type]` from the workflow table, as text before any tool call, then follow that row.";
 	if (root && existsSync(join(root, ".agents", "harness.md")))
-		line += " This repository binds it in .agents/harness.md: a change to code, docs or config loads Skill(experimental:loop) before any edit.";
+		line += " This repository binds it in .agents/harness.md: a change to deliver goes through Skill(entrega) before any edit; a trivial or docs-only change does not.";
 	out("UserPromptSubmit", { additionalContext: line });
 }
 
@@ -182,7 +165,8 @@ function subagentFiles(main) {
 // A subagent is judged by its own transcript: a skill the orchestrator loaded is not in its context.
 const ownTranscript = (main, agentId) => (agentId && subagentFiles(main).find((f) => basename(f) === `agent-${agentId}.jsonl`)) || main;
 
-export function routeBlock(files, transcript) {
+// The first routed file whose owner skills this agent has neither loaded nor been handed.
+export function routeMiss(files, transcript, handed = []) {
 	let loaded = null;
 	for (const file of files) {
 		const root = rootOf(file);
@@ -190,11 +174,46 @@ export function routeBlock(files, transcript) {
 		const routes = parseRoutes(read(join(root, ".agents", "routing.md")));
 		if (!routes.length) continue;
 		const rel = file.slice(root.length + 1);
-		loaded ??= loadedSkills(transcript);
+		loaded ??= [...loadedSkills(transcript), ...handed];
 		const missing = [...new Set(routes.filter((r) => globRe(r.glob).test(rel)).flatMap((r) => r.owners))].filter((o) => !loaded.some((n) => n === o || n.endsWith(`:${o}`)));
-		if (missing.length) return `route-guard: ${rel} is owned by ${missing.join(", ")} (.agents/routing.md) and this agent has not loaded it. Load ${missing.map((m) => `Skill(${m})`).join(" and ")}, follow it for this surface, then retry.`;
+		if (missing.length) return { root, rel, missing };
 	}
 	return null;
+}
+
+// Where an owner skill's instructions live: the repository's skills, then the user's.
+const skillFile = (root, name) => {
+	const bare = name.split(":").pop();
+	return [join(root, ".claude/skills", bare), join(root, ".agents/skills", bare), join(homedir(), ".claude/skills", bare)].map((d) => join(d, "SKILL.md")).find((f) => existsSync(f)) ?? null;
+};
+
+// Skills the route hook already handed this session, so it hands each one once.
+const handedFile = (input) => join(STATE, "route", `${basename(input.session_id || "sin-sesion")}-${input.agent_id || "main"}.json`);
+const handedSkills = (input) => {
+	try {
+		return JSON.parse(read(handedFile(input)) || "[]");
+	} catch {
+		return [];
+	}
+};
+
+// Instead of refusing a routed edit, hand the agent its owner skill in the same call: one less
+// turn per surface. Refused only when the owner skill cannot be found on disk.
+function route(input, files) {
+	const miss = routeMiss(files, read(ownTranscript(input.transcript_path, input.agent_id)), handedSkills(input));
+	if (!miss) return false;
+	const found = miss.missing.map((m) => [m, skillFile(miss.root, m)]);
+	if (found.some(([, f]) => !f)) {
+		const why = `route-guard: ${miss.rel} is owned by ${miss.missing.join(", ")} (.agents/routing.md) and this agent has not loaded it. Load ${miss.missing.map((m) => `Skill(${m})`).join(" and ")}, follow it for this surface, then retry.`;
+		deny(input.tool_name === "Bash" ? `${why} (This command writes or runs code that names that path.)` : why);
+		return true;
+	}
+	const budget = Math.floor(9000 / found.length);
+	const text = found.map(([m, f]) => `## ${m} (${f})\n${read(f).slice(0, budget)}`).join("\n\n");
+	mkdirSync(dirname(handedFile(input)), { recursive: true });
+	writeFileSync(handedFile(input), JSON.stringify([...handedSkills(input), ...miss.missing]));
+	out("PreToolUse", { additionalContext: `route: ${miss.rel} is owned by ${miss.missing.join(", ")} (.agents/routing.md). Its instructions follow; this change and every later one on that surface follow them.\n\n${text}` });
+	return true;
 }
 
 function immutable(file) {
@@ -207,11 +226,45 @@ function immutable(file) {
 const incoming = (t, i) => (t === "MultiEdit" ? (i.edits ?? []).map((e) => e.new_string ?? "").join("\n") : (i.content ?? i.new_string ?? i.new_source ?? ""));
 const exempt = (file) => /\.(?:example|sample|lock)$|\.env\.(?:example|sample)$/.test(file) || git(nearestDir(file), "check-ignore", "-q", file) !== null;
 
+// Files git tracks that a Bash command rewrites in place: a redirect or tee into them, sed -i /
+// perl -pi on them, or an inline script that opens them for writing. Edit and Write are the way to
+// change a tracked file: they are formatted, routed and recorded as edits.
+const INPLACE = /\bsed\s+(?:-[a-zA-Z]*i|--in-place)|\bperl\s+-[a-zA-Z]*i/;
+const SCRIPT_WRITE = /\bopen\([^)]*,\s*f?['"][wax]|\.write_text\(|\.write_bytes\(|writeFileSync\(|\bwriteFile\(/;
+export function bashTrackedWrites(command, cwd) {
+	if (typeof command !== "string") return [];
+	const targets = [...command.matchAll(/(?:^|[^0-9&<>=-])>>?\s*(?![&>])([^\s|;&<>()'"]+)/g), ...command.matchAll(/\btee\s+(?:-a\s+)*([^\s|;&<>]+)/g)].map((m) => m[1]);
+	for (const seg of command.split(/&&|\|\||[;|\n]/)) if (INPLACE.test(seg)) targets.push(...seg.split(/\s+/).filter((w) => w && !w.startsWith("-")));
+	if (SCRIPT_WRITE.test(command)) targets.push(...[...command.matchAll(/['"]([^'"\s]+)['"]/g)].map((m) => m[1]));
+	const paths = [...new Set(targets.map((p) => resolve(cwd, p.replace(/^['"]|['"]$/g, ""))))].filter((p) => !/^\/(?:dev|proc)\//.test(p) && existsSync(p) && statSync(p).isFile());
+	return paths.filter((p) => {
+		const root = rootOf(p);
+		return root && git(root, "ls-files", "--error-unmatch", "--", p) !== null;
+	});
+}
+
+// Waiting by sleeping or by asking GitHub again and again: every round rereads the whole context.
+export function polling(command) {
+	if (typeof command !== "string") return null;
+	const nap = [...command.matchAll(/\bsleep\s+(\d+(?:\.\d+)?)/g)].find((m) => Number(m[1]) > 5);
+	if (nap) return `sleep ${nap[1]}`;
+	if (/\b(?:while|until|for)\b[\s\S]*\bgh\s+(?:pr\s+checks|pr\s+view|run\s+(?:list|view)|api\b)/.test(command) && !/--watch|\brun\s+watch\b/.test(command)) return "a gh loop";
+	return null;
+}
+
 function pre(input) {
 	const t = input.tool_name;
 	const i = input.tool_input ?? {};
 	const cwd = input.cwd || process.cwd();
 	const editing = EDIT_TOOLS.has(t);
+	if (t === "Bash" && on("POLL")) {
+		const how = polling(i.command);
+		if (how) return deny(`${how}: wait with one blocking command instead, \`ci-wait <pr|sha>\` (run_in_background, you are woken when it ends) or the Monitor tool. Polling rereads the whole context every round.`);
+	}
+	if (t === "Bash" && on("BASHWRITE")) {
+		const tracked = bashTrackedWrites(i.command, cwd);
+		if (tracked.length) return deny(`${tracked.map((f) => relative(cwd, f) || f).join(", ")}: git tracks it, so change it with Edit or Write (one call per file, MultiEdit-style batches with several Edit calls in one message), not a shell rewrite. A shell rewrite skips the formatter, the route and the edit record.`);
+	}
 	const files = t === "Bash" ? bashWrites(i.command, cwd) : editing && typeof editPath({ input: i }) === "string" ? [resolve(cwd, editPath({ input: i }))] : [];
 	if (!files.length) return;
 	if (editing) {
@@ -221,10 +274,7 @@ function pre(input) {
 		const kind = on("SECRETS") && findSecret(incoming(t, i));
 		if (kind && !exempt(f)) return deny(`A ${kind} was about to be written to ${basename(f)}, a file git would commit. Not written. Read it from an environment variable or a gitignored .env; an example value must look fake.`);
 	}
-	if (on("ROUTE")) {
-		const why = routeBlock(files, read(ownTranscript(input.transcript_path, input.agent_id)));
-		if (why) return deny(t === "Bash" ? `${why} (This command writes or runs code that names that path.)` : why);
-	}
+	if (on("ROUTE")) route(input, files);
 }
 
 // ---- post: format the touched file with the repository's own prettier, or shfmt.
@@ -252,30 +302,67 @@ export function unverifiedEdit(transcript) {
 	return edit > check;
 }
 
+// The branches a delivery lands on; a session sitting on one of them is not delivering a branch.
+const LANDING = /^(?:main|master|preprod|preview|develop|HEAD)$/;
+const delivering = (transcript) => loadedSkills(transcript).some((n) => n === "entrega" || n.endsWith(":entrega"));
+
+// A contract's `surface:` globs; a contract whose surface the session's edits never touch belongs
+// to other work (seen live: a stale contract in nomenclator's main checkout blocked 618 stops).
+const surfaces = (contract) => [...read(contract).matchAll(/^[-*\s]*surface:\s*(.+)$/gm)].map((m) => globRe(m[1].trim()));
+
+// A wait the next turn cannot shorten: record it for the despertador, which resumes this terminal
+// when the event settles, and let the session stop instead of blocking it in a loop.
+function wake(input, root, rama, line) {
+	// `esperando: <evento> <id> [anything said for the person]`: the id is one word (a PR, a run, a sha).
+	const [, evento = "evento", id = "", nota = ""] = /^esperando:\s*(\S+)\s*(\S*)\s*(.*)$/m.exec(line) ?? [];
+	const dir = join(STATE, "despertar");
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, `${basename(input.session_id || `s-${Date.now()}`)}.json`), `${JSON.stringify({ session_id: input.session_id ?? null, cwd: input.cwd ?? null, root, rama, evento, id, nota, terminal: process.env.ORCA_TERMINAL_HANDLE ?? null, ts: new Date().toISOString() })}\n`);
+}
+
 // Every reason the session may not end yet, joined, so one block covers them all.
 // `delegated` is the subagents' transcripts: an implementer subagent's edits are this session's change.
-// A Railly contract is checked in the repository of each edited file, not of the session's cwd: a
-// session sitting in the main checkout edits a worktree under ~/wt/, whose contract is the one that
-// counts. A repository the session did not edit is never checked, so a contract left from earlier
-// work does not trap a session that only read.
-export function stopReason(input, transcript, runFresh, delegated = "") {
+// A repository is checked where the session changed code, not where it sits: a session in the main
+// checkout edits a worktree under ~/wt/, whose contract is the one that counts. A repository with
+// `.agents/hecho.sh` is judged by it (0 done, 10 the next step, 20 waiting); a delivery the session
+// declared with Skill(entrega) is judged there even before its first edit.
+// `run` is { fresh(kit, root) → spawnSync result, hecho(root, rama) → bin/lib/repo.mjs hecho() }.
+export function stopReason(input, transcript, run, delegated = "") {
 	if (input.stop_hook_active) return null;
 	const why = [];
-	const edits = [...toolUses(transcript), ...toolUses(delegated)].filter(isEdit);
-	const roots = [...new Set(edits.filter((u) => typeof editPath(u) === "string").map((u) => rootOf(resolve(input.cwd || process.cwd(), editPath(u)))).filter(Boolean))];
-	let railly = false;
-	for (const root of on("VERIFY") ? roots : []) {
+	const cwd = input.cwd || process.cwd();
+	const codeEdits = [...toolUses(transcript), ...toolUses(delegated)].filter(isCodeEdit);
+	const touched = codeEdits.map((u) => resolve(cwd, editPath(u)));
+	const roots = new Set(touched.map(rootOf));
+	if (!touched.length && delivering(transcript)) roots.add(rootOf(cwd));
+	roots.delete(null);
+	let judged = false;
+	for (const root of roots) {
+		const rama = git(root, "rev-parse", "--abbrev-ref", "HEAD") ?? "HEAD";
+		const verdict = on("ENTREGA") && !LANDING.test(rama) ? run.hecho(root, rama) : null;
+		if (verdict) {
+			judged = true;
+			if (verdict.estado === "esperando") wake(input, root, rama, verdict.linea);
+			else if (verdict.estado === "siguiente") why.push(`entrega (${rama}): ${verdict.linea}\nDo that step now; .agents/autoridad.yml says which actions are already yours.`);
+			else if (verdict.estado === "error") why.push(`entrega (${rama}): .agents/hecho.sh exited ${verdict.status}: ${verdict.linea}`);
+			continue;
+		}
 		const kit = join(root, ".agents", "verify");
-		if (!existsSync(join(kit, "fresh.sh"))) continue;
-		railly = true;
-		if (existsSync(join(kit, "contract.md"))) {
-			const r = runFresh(kit, root);
+		if (!on("VERIFY") || !existsSync(join(kit, "fresh.sh"))) continue;
+		const contract = join(kit, "contract.md");
+		if (existsSync(contract)) {
+			const globs = surfaces(contract);
+			if (globs.length && !touched.some((f) => f.startsWith(`${root}/`) && globs.some((g) => g.test(f.slice(root.length + 1))))) continue;
+			judged = true;
+			const r = run.fresh(kit, root);
 			if (r.status !== 0)
 				why.push(`verify-before-done (${root}): ${(r.stderr || r.stdout || "").trim() || `fresh.sh exited ${r.status}`}\nRun \`bash .agents/verify/observe.sh <feature>\` there for each contract feature not observed on this tree, or name the gap and why; do not claim done.`);
-		} else if (existsSync(join(root, ".agents", "harness.md")))
-			why.push(`verify-before-done (${root}): this session edited files there and ${root}/.agents/verify/contract.md does not exist. That repository takes changes through Railly's loop: write the contract (Skill(experimental:contract)), observe each item, then gate. If the edit was not a change to deliver, say so plainly instead of claiming done.`);
+		} else if (delivering(transcript) && existsSync(join(root, ".agents", "harness.md"))) {
+			judged = true;
+			why.push(`verify-before-done (${root}): this session is delivering a change there and ${root}/.agents/verify/contract.md does not exist. Write it with Skill(contrato), observe each item, then gate.`);
+		}
 	}
-	if (on("VERIFY") && !railly && unverifiedEdit(transcript))
+	if (on("VERIFY") && !judged && unverifiedEdit(transcript))
 		why.push("verify-before-done: code was edited after the last command that could have checked it. Run the check your task type's row names (repro, test, E2E, build, dry-run) and read its output, or say plainly why none applies.");
 	if (on("UNTANGLE") && toolUses(transcript).some(isCodeEdit) && !loadedSkills(transcript).some((n) => n === "untangle-codebase" || n.endsWith(":untangle-codebase")))
 		why.push("untangle: this session edited code and has not run the anti-slop pass. Load Skill(untangle-codebase) and run it on your change: fix the hidden links, needless links, surplus and special cases it finds, rerun your check, and report each finding.");
@@ -283,7 +370,11 @@ export function stopReason(input, transcript, runFresh, delegated = "") {
 }
 
 function stop(input) {
-	const why = stopReason(input, read(input.transcript_path), (kit, root) => spawnSync("bash", [join(kit, "fresh.sh")], { cwd: root, encoding: "utf8", timeout: 80_000 }), subagentFiles(input.transcript_path).map(read).join("\n"));
+	const run = {
+		fresh: (kit, root) => spawnSync("bash", [join(kit, "fresh.sh")], { cwd: root, encoding: "utf8", timeout: 80_000 }),
+		hecho,
+	};
+	const why = stopReason(input, read(input.transcript_path), run, subagentFiles(input.transcript_path).map(read).join("\n"));
 	if (why) process.stdout.write(`${JSON.stringify({ decision: "block", reason: why })}\n`);
 }
 

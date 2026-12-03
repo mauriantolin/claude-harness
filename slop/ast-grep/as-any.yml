@@ -1,0 +1,6 @@
+id: as-any
+message: "`as any` turns typing off; type it, or validate it at the boundary"
+severity: error
+language: Tsx
+rule:
+  pattern: $E as any

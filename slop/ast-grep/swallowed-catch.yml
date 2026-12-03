@@ -1,0 +1,16 @@
+id: swallowed-catch
+message: "a catch that swallows the error (empty, only logs, or returns an empty value): propagate it or return it as a value"
+severity: error
+language: Tsx
+rule:
+  kind: catch_clause
+  has:
+    field: body
+    any:
+      - regex: "^\\{\\s*\\}$"
+      - pattern: "{ return null; }"
+      - pattern: "{ return undefined; }"
+      - pattern: "{ return []; }"
+      - pattern: "{ return {}; }"
+      - pattern: "{ return; }"
+      - pattern: "{ console.$M($$$A); }"

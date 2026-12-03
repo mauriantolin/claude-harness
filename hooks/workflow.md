@@ -15,10 +15,10 @@ Before the first tool call of every request, pick its type below and follow that
 
 ## Every type
 
-- **Repository first.** If `.agents/harness.md` exists, it binds this table for that repository (in those repositories a change goes through `Skill(experimental:loop)`, Railly's, not the built-in `loop`). Its `CLAUDE.md` and `.agents/routing.md` win over this file.
+- **Repository first.** If `.agents/harness.md` exists, it binds this table for that repository (in those repositories a change to deliver goes through `Skill(entrega)` until `.agents/hecho.sh` exits 0; delegated actions in `.agents/autoridad.yml` are never asked about). Its `CLAUDE.md` and `.agents/routing.md` win over this file.
 - **Route.** Before editing a surface, load the skill that owns it: `.agents/routing.md` names it, else the best match among available skills. Edits to a path in a `routes` block are blocked until its owner is loaded.
 - **Tools.** Use the CLI, MCP server or skill the task needs. A missing CLI: install it (`apt`, `npm i -g`, `uv tool install`) and continue. A missing login: ask the user for `! perfil <name> login <service>`. An MCP server that failed to connect: call its tool again (ToolSearch reconnects) before working around it.
-- **Speed.** Independent tool calls go in one message. Delegate only work that is independent and large. Read the part of a file you need, not the whole tree.
+- **Speed.** Independent tool calls go in one message. **No subagents**: never call Agent (any type, forks included) or Workflow unless the user asks for one in this request; do the work in this session. Read the part of a file you need, not the whole tree.
 - **Anti-slop.** Before ending a session that edited code, load `Skill(untangle-codebase)` and run it on your change. The Stop hook blocks until it is loaded.
 - **Evidence.** A step ends on output you read, never on a claim. Ending after a code edit with no command run since is blocked once by the Stop hook.
 - **Authority.** Push, merge, deploy, publish and delete need the user's word for that action.

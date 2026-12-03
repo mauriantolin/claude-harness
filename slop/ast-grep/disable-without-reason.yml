@@ -1,0 +1,9 @@
+id: disable-without-reason
+message: "an `eslint-disable` or `oxlint-disable` without `-- <why>`"
+severity: error
+language: Tsx
+rule:
+  kind: comment
+  all:
+    - regex: "(eslint|oxlint)-disable"
+    - not: { regex: "--\\s*\\S" }

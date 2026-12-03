@@ -1,0 +1,6 @@
+id: double-cast
+message: "`as unknown as` hides types that do not fit; fix the type, or validate at the boundary"
+severity: error
+language: Tsx
+rule:
+  pattern: $E as unknown as $T
