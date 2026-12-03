@@ -1,6 +1,6 @@
 # Gate run report schema v1
 
-Author one JSON report under `foundry/runs/review-gate/`. Generate its Markdown view with:
+Author one JSON report under `runs/review-gate/` of the repository's knowledge folder (gitignored): `.agents/knowledge/` unless `.agents/harness.md` names another. Generate its Markdown view with:
 
 ```bash
 scripts/gate.sh render <run-report.json> <run-report.md>
@@ -30,7 +30,7 @@ The JSON is the source of truth. Do not edit the generated prose separately.
 | `exemptions` | one-sentence evidence for each cleared absence |
 | `issue_candidates` | real defects deliberately kept outside the diff |
 
-Use [the maintained fixture](../evals/run-report-example.json) as the complete shape.
+Use [the maintained fixture](run-report-example.json) as the complete shape.
 
 ## Profiles
 

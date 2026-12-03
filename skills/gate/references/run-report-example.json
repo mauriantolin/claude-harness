@@ -27,7 +27,7 @@
 		]
 	},
 	"contract": {
-		"path": "foundry/missions/example-repo/42.md",
+		"path": ".agents/verify/contract.md",
 		"spec_status": "pass",
 		"acceptance_reviewed": ["A1", "A2"],
 		"gaps": []
@@ -82,7 +82,7 @@
 	"claim_inventory": [
 		{
 			"source": "contract",
-			"location": "foundry/missions/example-repo/42.md",
+			"location": ".agents/verify/contract.md",
 			"status": "reviewed",
 			"properties": ["P1"],
 			"evidence": "Acceptance A2 defines retry-budget preservation."

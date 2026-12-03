@@ -257,9 +257,11 @@ function pre(input) {
 	const i = input.tool_input ?? {};
 	const cwd = input.cwd || process.cwd();
 	const editing = EDIT_TOOLS.has(t);
-	if (t === "Bash" && on("POLL")) {
+	// Only a foreground wait rereads the context: a run_in_background command or a Monitor's command
+	// (which reaches this hook as Bash, told apart by its timeout_ms) wakes the session once.
+	if (t === "Bash" && on("POLL") && !i.run_in_background && i.timeout_ms === undefined) {
 		const how = polling(i.command);
-		if (how) return deny(`${how}: wait with one blocking command instead, \`ci-wait <pr|sha>\` (run_in_background, you are woken when it ends) or the Monitor tool. Polling rereads the whole context every round.`);
+		if (how) return deny(`${how}: wait with one blocking command instead, \`ci-wait <pr|sha|run-id>\` with run_in_background (you are woken when it ends), a run_in_background until-loop, or the Monitor tool. Polling in the foreground rereads the whole context every round.`);
 	}
 	if (t === "Bash" && on("BASHWRITE")) {
 		const tracked = bashTrackedWrites(i.command, cwd);
