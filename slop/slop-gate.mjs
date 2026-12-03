@@ -16,7 +16,7 @@
  *   ruff      Python: commented-out code, blind excepts, swallowed exceptions, unused arguments,
  *             prints, magic numbers (config.json python.ruffSelect)
  *   vulture   Python dead code at 80 % confidence or more
- *   depcruise import cycles (.dependency-cruiser.cjs)
+ *   depcruise import cycles (the repository's .dependency-cruiser config)
  *
  * A finding is keyed by tool, rule, file and its normalized text, so it survives line moves. The
  * baseline is the slop the tree had when the gate was adopted and may only shrink: the gate fails when
@@ -139,9 +139,9 @@ function vulture(files) {
 		.map(([, file, line, message]) => ({ tool: "vulture", rule: "dead-code", file, line: Number(line), text: message, message }));
 }
 
-// Import cycles, with the repository's .dependency-cruiser.cjs.
+// Import cycles, with the repository's .dependency-cruiser.{js,cjs,mjs,json} (depcruise finds it).
 function depcruise(files) {
-	const r = run(bin("depcruise"), ["--config", ".dependency-cruiser.cjs", "--output-type", "json", ...CONFIG.roots]);
+	const r = run(bin("depcruise"), ["--config", "--output-type", "json", ...CONFIG.roots]);
 	const touched = files && new Set(files);
 	return (JSON.parse(r.stdout || '{"summary":{"violations":[]}}').summary.violations ?? [])
 		.filter((v) => !touched || touched.has(v.from) || touched.has(v.to))
