@@ -51,7 +51,7 @@ External skills a repository may lock are in [machine/skills.txt](machine/skills
 | Command | What it does |
 |---|---|
 | `estado [dir]` | One JSON line: repo, branch, base, ahead/behind, dirty files, PR, CI, lease, contract, `hecho` |
-| `ci-wait <pr\|branch\|sha>` | One blocking wait for CI; one line out, exit 0 green / 1 failed |
+| `ci-wait <pr\|branch\|sha\|run-id>` | One blocking wait for CI: the newest run of each workflow on the head (an older draft or failed run never decides), waiting up to 3 min for a run that has not started; one line out, exit 0 green / 1 failed |
 | `despertador [--lista]` | Resumes sessions waiting on CI, a release, a lease or a gate (timer every 60 s) |
 | `sesiones [--dias 7]` | Cost and wasted turns from the transcripts against the harness targets (timer at 05:30 into `~/.local/share/claude-harness/metricas/`) |
 

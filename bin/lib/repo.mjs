@@ -49,10 +49,17 @@ export function landing(root) {
 	return (git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD") ?? "origin/main").replace(/^origin\//, "");
 }
 
-// A PR's checks reduced to counts and the names of the ones that failed or are still running.
+// A PR's checks reduced to counts and the names of the ones that failed or are still running. A check
+// that ran more than once on the head (a rerun, a draft run then a ready run) counts by its latest run.
 export function rollup(checks) {
 	const c = { pass: 0, fail: 0, pending: 0, skip: 0, failed: [], running: [] };
+	const latest = new Map();
+	const at = (k) => k.startedAt ?? k.createdAt ?? "";
 	for (const k of checks ?? []) {
+		const name = k.name ?? k.context;
+		if (!latest.has(name) || at(k) >= at(latest.get(name))) latest.set(name, k);
+	}
+	for (const k of latest.values()) {
 		const s = (k.bucket ?? k.conclusion ?? k.state ?? k.status ?? "").toLowerCase();
 		if (/pass|success|neutral/.test(s)) c.pass++;
 		else if (/skip/.test(s)) c.skip++;
