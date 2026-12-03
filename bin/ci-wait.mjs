@@ -24,6 +24,18 @@ function newestRuns(root, sha) {
 	}
 }
 
+// Workflows start at different moments (a push run, then the release the push triggers): after each
+// round, the commit is listed again and a run not yet watched is watched too.
+function watchAll(root, sha) {
+	const done = new Map();
+	for (;;) {
+		const fresh = newestRuns(root, sha).filter((r) => done.get(r.workflowName)?.databaseId !== r.databaseId);
+		if (!fresh.length) return [...done.values()];
+		for (const r of fresh) done.set(r.workflowName, { ...r, green: watch(root, r.databaseId) });
+		pause(20_000);
+	}
+}
+
 function main() {
 	const arg = process.argv[2];
 	if (!arg) {
@@ -39,12 +51,12 @@ function main() {
 	}
 
 	if (/^[0-9a-f]{7,40}$/.test(arg)) {
-		const runs = newestRuns(root, arg);
+		const runs = watchAll(root, arg);
 		if (!runs.length) {
 			console.log(`ci-wait ${arg}: no workflow runs for this commit after 3 minutes`);
 			return 2;
 		}
-		const failed = runs.filter((r) => !watch(root, r.databaseId)).map((r) => r.workflowName);
+		const failed = runs.filter((r) => !r.green).map((r) => r.workflowName);
 		console.log(`ci-wait ${arg}: ${runs.length - failed.length}/${runs.length} runs green${failed.length ? `; failed: ${failed.join(", ")}` : ""}`);
 		return failed.length ? 1 : 0;
 	}
@@ -54,7 +66,7 @@ function main() {
 		console.log(`ci-wait ${arg}: no PR found`);
 		return 2;
 	}
-	for (const r of newestRuns(root, head.headRefOid)) watch(root, r.databaseId);
+	watchAll(root, head.headRefOid);
 	const pr = ghJson(root, ["pr", "view", arg, "--json", "number,headRefOid,statusCheckRollup"]);
 	const c = rollup(pr.statusCheckRollup);
 	console.log(`ci-wait #${pr.number} @${pr.headRefOid.slice(0, 9)}: ${c.pass} pass${c.fail ? `, failed: ${c.failed.join(", ")}` : ""}${c.pending ? `, still running: ${c.running.join(", ")}` : ""}`);

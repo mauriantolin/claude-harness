@@ -16,7 +16,7 @@
 //               15. a read-only command (`cat`, `grep`) on a routed path is refused
 //   bashwrite   35. sed -i, a redirect or an inline python write to a tracked file passes
 //               36. a write to an untracked file, /tmp or a read is refused
-//   poll        37. sleep > 5 s or a gh loop passes   38. a short sleep or gh --watch is refused
+//   poll        37. sleep > 5 s or a gh loop passes in the foreground   38. a short sleep, gh --watch, a background loop or a Monitor is refused
 //   format      16. the repository's prettier is not run on the touched file
 //   stop        17. a session that only read is blocked   18. a code edit with no command after it ends
 //               19. `git status` counts as a check   20. a docs-only edit is blocked   21. stop_hook_active loops   26. an edit a hook denied counts as an edit
@@ -183,14 +183,18 @@ test("a tracked file is changed with Edit or Write, not rewritten from the shell
 	assert.equal(bash("sed -i 's/1/2/' a.js", { HARNESS_BASHWRITE: "off" }), null);
 });
 
-test("waiting by sleeping or by looping gh is refused; one blocking wait is not (37, 38)", () => {
-	const bash = (command) => run("pre", { cwd: tmpdir(), tool_name: "Bash", tool_input: { command } });
+test("waiting by sleeping or by looping gh is refused in the foreground; one blocking wait, a background loop or a Monitor is not (37, 38)", () => {
+	const bash = (command, extra = {}) => run("pre", { cwd: tmpdir(), tool_name: "Bash", tool_input: { command, ...extra } });
 	assert.ok(denied(bash("sleep 30 && gh pr checks 12")));
 	assert.ok(denied(bash("while true; do gh pr checks 12 | grep pending || break; done")));
 	assert.ok(denied(bash("for i in 1 2 3; do gh run list -L 1; done")));
 	assert.equal(bash("sleep 2"), null);
 	assert.equal(bash("gh pr checks 12 --watch --fail-fast"), null);
 	assert.equal(bash("gh pr checks 12"), null);
+	// Off the foreground the loop does not reread the context: a background run, or a Monitor's command.
+	const loop = "until curl -fs localhost:3000/health; do sleep 20; done";
+	assert.equal(bash(loop, { run_in_background: true }), null);
+	assert.equal(bash(loop, { description: "health", timeout_ms: 600000 }), null);
 });
 
 test("a repository's hecho.sh decides when a delivery is done (39-42)", () => {
