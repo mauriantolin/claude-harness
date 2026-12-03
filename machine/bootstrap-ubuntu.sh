@@ -12,7 +12,7 @@ set -euo pipefail
 
 readonly REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly LOCAL_BIN="$HOME/.local/bin"
-readonly DATA_LABEL="${DATA_LABEL:-2tb hdd}"   # the NTFS partition that keeps personal files
+readonly DATA_LABEL="${DATA_LABEL:-2tb hdd}" # the NTFS partition that keeps personal files
 readonly DATA_MOUNT="${DATA_MOUNT:-/mnt/datos}"
 export PATH="$LOCAL_BIN:$PATH"
 
@@ -148,10 +148,9 @@ if [[ ! -f "$HOME/.claude/CLAUDE.md" ]]; then
 	own="$DATA_MOUNT/_migracion/claude-config/CLAUDE.linux.md"
 	if [[ -f "$own" ]]; then cp "$own" "$HOME/.claude/CLAUDE.md"; else cp "$REPO/machine/CLAUDE.global.md" "$HOME/.claude/CLAUDE.md"; fi
 fi
-# Marketplaces repositories enable plugins from (Railly's loop in repositories bound by .agents/harness.md).
-for m in anthropics/claude-plugins-official Railly/skills mauriantolin/claude-harness; do
-	claude plugin marketplace add "$m" >/dev/null 2>&1 || true
-done
+# The official marketplace, for the plugins a repository may still enable (the cycle itself is the
+# harness's skills, installed above).
+claude plugin marketplace add anthropics/claude-plugins-official >/dev/null 2>&1 || true
 
 # Tests and builds of parallel agents queue machine-wide instead of exhausting RAM together; the
 # harness's heavy-gate hook sends them through `heavy` (machine/heavy-gate/install.sh).

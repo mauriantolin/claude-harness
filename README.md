@@ -91,6 +91,3 @@ git clone https://github.com/mauriantolin/claude-harness ~/repos/claude-harness
 
 Tailscale, Claude Code, Orca, Chrome, the CLIs, RDP, `install.sh`, `heavy`, and `~/.claude/CLAUDE.md`
 from [machine/CLAUDE.global.md](machine/CLAUDE.global.md). Logins are listed at the end, not done for you.
-
-The `harness` plugin of this marketplace is empty on purpose: repositories that still enable
-`harness@mauri-harness` load nothing twice.
