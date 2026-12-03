@@ -1,0 +1,7 @@
+id: ts-expect-error-sin-motivo
+message: "`@ts-expect-error` o `@ts-ignore` sin el porqué en la misma línea"
+severity: error
+language: Tsx
+rule:
+  kind: comment
+  regex: "@ts-(expect-error|ignore)\\s*(\\*/)?$"

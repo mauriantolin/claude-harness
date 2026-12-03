@@ -17,14 +17,14 @@ Each run of the suite writes its payloads, outputs and session streams to
 
 | Event | `hooks/harness.mjs` | Effect |
 |---|---|---|
-| SessionStart | `session` | [workflow.md](hooks/workflow.md) in context: the type of each request decides its steps and when it is done. In a repository with `.agents/`, Railly's knowledge root; `skills-lock.json` restored. |
-| UserPromptSubmit | `prompt` | One line: classify this request. In a repository bound by `.agents/harness.md`, the change goes through Railly's `experimental:loop`. |
-| PreToolUse (edits, Bash) | `pre` | Refuses a secret about to land in a committed file, an edit to `archive/` or an accepted ADR, and an edit to a path in `.agents/routing.md`'s `routes` block before this agent loaded its owner skill. |
+| SessionStart | `session` | [workflow.md](hooks/workflow.md) in context: the type of each request decides its steps and when it is done; `skills-lock.json` restored. |
+| UserPromptSubmit | `prompt` | One line: classify this request. In a repository bound by `.agents/harness.md`, a delivery goes through `entrega`. |
+| PreToolUse (edits, Bash) | `pre` | Refuses a secret about to land in a committed file, an edit to `archive/` or an accepted ADR, a shell rewrite of a git-tracked file (Edit/Write instead), `sleep` over 5 s and `gh` polling loops (`ci-wait` instead). An edit to a path in `.agents/routing.md`'s `routes` block gets its owner skill's SKILL.md handed over instead of being refused. |
 | PreToolUse (Bash) | `heavy-gate/hook.sh` | Tests, type-checks and builds wait in `heavy` ([machine/heavy-gate](machine/heavy-gate/install.sh)). |
 | PostToolUse (edits) | `post` | The repository's own prettier (or shfmt) on the touched file. |
-| Stop | `stop` | Blocks once, with every reason together: code edited after the last command that could check it; code edited without the anti-slop pass (`untangle-codebase` on the change); with a Railly contract, `fresh.sh` failing. |
+| Stop | `stop` | Blocks once, with every reason together: code edited after the last command that could check it; code edited without the anti-slop pass; a contract whose surface this session touched with `fresh.sh` failing. Off the landing branches it asks the repository's `.agents/hecho.sh`: `0` done, `10` blocks once with the next step, `20` lets the session stop and leaves a wake request for `despertador`. |
 
-`HARNESS=off` turns all of it off; `HARNESS_<WORKFLOW|ROUTE|SECRETS|IMMUTABLE|FORMAT|VERIFY|UNTANGLE>=off` one part.
+`HARNESS=off` turns all of it off; `HARNESS_<WORKFLOW|ROUTE|SECRETS|IMMUTABLE|BASHWRITE|POLL|FORMAT|VERIFY|ENTREGA|UNTANGLE>=off` one part.
 A repository's own `CLAUDE.md`, `.agents/harness.md` and `.agents/routing.md` win over the workflow.
 
 The hooks point at this checkout: an edit here is live in the next tool call of every session.
@@ -33,10 +33,33 @@ and `./install.sh` puts them back.
 
 ## Skills
 
-`skills/<name>` is linked into `~/.claude/skills`. `untangle-codebase` is the anti-slop pass every
-code change gets before its session ends (with `all`, the whole-codebase refactor, from caldoai/skills,
-MIT); `ui-design-language` is the default look for a project without a design system. External skills a repository may lock are in
-[machine/skills.txt](machine/skills.txt).
+`skills/<name>` is linked into `~/.claude/skills`.
+
+| Skill | What it does |
+|---|---|
+| `entrega` | One change from request to the landing branch (preprod, preview), ending only when `.agents/hecho.sh` exits 0; never asks for what `.agents/autoridad.yml` delegates |
+| `contrato` | The done criteria before any code: `.agents/verify/contract.md`, tied to its branch |
+| `gate` | Deterministic checks (`scripts/gate.sh`, the repository's slop gate) then only the triggered lenses. Adapted from Railly/skills (MIT) |
+| `tarea` | The tower: each task becomes a supervised Orca worker (`orca orchestration worker-start`) that delivers it; questions answered from `autoridad.yml`, human items as decision gates |
+| `untangle-codebase` | The anti-slop pass every code change gets before its session ends, after the repository's slop gate (with `all`, the whole-codebase refactor, from caldoai/skills, MIT) |
+| `ui-design-language` | The default look for a project without a design system |
+
+External skills a repository may lock are in [machine/skills.txt](machine/skills.txt).
+
+## Commands and timers
+
+| Command | What it does |
+|---|---|
+| `estado [dir]` | One JSON line: repo, branch, base, ahead/behind, dirty files, PR, CI, lease, contract, `hecho` |
+| `ci-wait <pr\|branch\|sha>` | One blocking wait for CI; one line out, exit 0 green / 1 failed |
+| `despertador [--lista]` | Resumes sessions waiting on CI, a release, a lease or a gate (timer every 60 s) |
+| `sesiones [--dias 7]` | Cost and wasted turns from the transcripts against the harness targets (timer at 05:30 into `~/.local/share/claude-harness/metricas/`) |
+
+## Slop rules
+
+[slop/](slop/) holds the shared ast-grep rules for agent slop (`as any`, `as unknown as`, swallowing
+`catch`, env defaults, `export *`, disables without a reason). A repository vendors the folder and runs
+`ast-grep scan -c slop/sgconfig.yml` inside its `slop-gate`; `slop/slop.test.mjs` proves each rule fires.
 
 ## perfil
 

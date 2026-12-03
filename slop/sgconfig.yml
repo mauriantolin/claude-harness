@@ -1,0 +1,5 @@
+# Shared agent-slop rules. A repository vendors this folder (CI has no claude-harness) and runs
+#   ast-grep scan -c <dir>/sgconfig.yml <paths>
+ruleDirs: [ast-grep]
+languageGlobs:
+  tsx: ["*.ts", "*.mts", "*.cts"]

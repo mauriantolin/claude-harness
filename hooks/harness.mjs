@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSyn
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { git, hecho } from "../bin/lib/repo.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const STATE = process.env.HARNESS_STATE_DIR || join(homedir(), ".local/state/claude-harness");
@@ -20,10 +21,6 @@ const read = (f) => {
 	} catch {
 		return "";
 	}
-};
-const git = (cwd, ...args) => {
-	const r = spawnSync("git", args, { cwd, encoding: "utf8" });
-	return r.status === 0 ? r.stdout.trim() : null;
 };
 const nearestDir = (p) => {
 	let d = p;
@@ -328,7 +325,7 @@ function wake(input, root, rama, line) {
 // checkout edits a worktree under ~/wt/, whose contract is the one that counts. A repository with
 // `.agents/hecho.sh` is judged by it (0 done, 10 the next step, 20 waiting); a delivery the session
 // declared with Skill(entrega) is judged there even before its first edit.
-// `run` is { fresh(kit, root), hecho(root, rama) }, each returning { status, stdout, stderr }.
+// `run` is { fresh(kit, root) → spawnSync result, hecho(root, rama) → bin/lib/repo.mjs hecho() }.
 export function stopReason(input, transcript, run, delegated = "") {
 	if (input.stop_hook_active) return null;
 	const why = [];
@@ -341,13 +338,12 @@ export function stopReason(input, transcript, run, delegated = "") {
 	let judged = false;
 	for (const root of roots) {
 		const rama = git(root, "rev-parse", "--abbrev-ref", "HEAD") ?? "HEAD";
-		if (on("ENTREGA") && existsSync(join(root, ".agents", "hecho.sh")) && !LANDING.test(rama)) {
+		const verdict = on("ENTREGA") && !LANDING.test(rama) ? run.hecho(root, rama) : null;
+		if (verdict) {
 			judged = true;
-			const r = run.hecho(root, rama);
-			const said = `${r.stdout ?? ""}`.trim();
-			if (r.status === 20) wake(input, root, rama, said);
-			else if (r.status === 10) why.push(`entrega (${rama}): ${/^siguiente:.*$/m.exec(said)?.[0] ?? said}\nDo that step now; .agents/autoridad.yml says which actions are already yours.`);
-			else if (r.status !== 0) why.push(`entrega (${rama}): .agents/hecho.sh exited ${r.status}: ${(r.stderr || said).trim()}`);
+			if (verdict.estado === "esperando") wake(input, root, rama, verdict.linea);
+			else if (verdict.estado === "siguiente") why.push(`entrega (${rama}): ${verdict.linea}\nDo that step now; .agents/autoridad.yml says which actions are already yours.`);
+			else if (verdict.estado === "error") why.push(`entrega (${rama}): .agents/hecho.sh exited ${verdict.status}: ${verdict.linea}`);
 			continue;
 		}
 		const kit = join(root, ".agents", "verify");
@@ -375,7 +371,7 @@ export function stopReason(input, transcript, run, delegated = "") {
 function stop(input) {
 	const run = {
 		fresh: (kit, root) => spawnSync("bash", [join(kit, "fresh.sh")], { cwd: root, encoding: "utf8", timeout: 80_000 }),
-		hecho: (root, rama) => spawnSync("bash", [join(root, ".agents", "hecho.sh"), rama], { cwd: root, encoding: "utf8", timeout: 80_000 }),
+		hecho,
 	};
 	const why = stopReason(input, read(input.transcript_path), run, subagentFiles(input.transcript_path).map(read).join("\n"));
 	if (why) process.stdout.write(`${JSON.stringify({ decision: "block", reason: why })}\n`);

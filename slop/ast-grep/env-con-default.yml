@@ -1,0 +1,11 @@
+id: env-con-default
+message: "una variable de entorno con un literal por defecto: si falta, el error aparece lejos y tarde; se valida al arrancar (REG-ENV-01)"
+severity: error
+language: Tsx
+rule:
+  any:
+    - pattern: process.env.$X || $L
+    - pattern: process.env.$X ?? $L
+constraints:
+  L:
+    kind: string

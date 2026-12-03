@@ -1,0 +1,9 @@
+id: lint-disable-sin-motivo
+message: "un `eslint-disable` u `oxlint-disable` sin `-- <porqué>`"
+severity: error
+language: Tsx
+rule:
+  kind: comment
+  all:
+    - regex: "(eslint|oxlint)-disable"
+    - not: { regex: "--\\s*\\S" }

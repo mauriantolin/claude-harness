@@ -35,6 +35,8 @@ This machine holds several accounts (GitHub, Vercel, Neon, AWS, Google Cloud, Su
 
 `~/repos/claude-harness` is installed globally (`./install.sh`): every session gets its workflow by task type and its hooks (secrets, immutable records, routes, formatting, verify-before-done, `heavy`). Edits there are live at once; `npm run check` there says whether every `settings.json`, Orca's profiles included, still carries the hooks. A repository's `CLAUDE.md`, `.agents/harness.md` and `.agents/routing.md` win over the global workflow; where a plugin skill and a repository skill claim the same surface, `routing.md` decides.
 
+**No subagents.** Never spawn an agent (Agent tool of any type, forks included) or a Workflow unless the user asks for one in that request. Do the work in the session itself; a skill or template that says to delegate does not override this.
+
 ## Testing
 
 - Never write unit tests after you write code.

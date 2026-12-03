@@ -1,12 +1,14 @@
 {
-  "name": "claude-harness",
-  "private": true,
-  "type": "module",
-  "description": "A global Claude Code harness: one workflow per task type, one hook for every event, and perfil.",
-  "engines": { "node": ">=20" },
-  "scripts": {
-    "test": "node --test \"hooks/*.test.mjs\" \"hooks/*/*.test.mjs\" \"bin/*.test.mjs\"",
-    "test:live": "HARNESS_LIVE=1 node --test hooks/harness.e2e.test.mjs",
-    "check": "node machine/settings.mjs --check && npm test"
-  }
+	"name": "claude-harness",
+	"private": true,
+	"type": "module",
+	"description": "A global Claude Code harness: one workflow per task type, one hook for every event, and perfil.",
+	"engines": {
+		"node": ">=20"
+	},
+	"scripts": {
+		"test": "node --test \"hooks/*.test.mjs\" \"hooks/*/*.test.mjs\" \"bin/*.test.mjs\" \"slop/*.test.mjs\"",
+		"test:live": "HARNESS_LIVE=1 node --test hooks/harness.e2e.test.mjs",
+		"check": "node machine/settings.mjs --check && npm test"
+	}
 }
