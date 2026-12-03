@@ -55,11 +55,17 @@ External skills a repository may lock are in [machine/skills.txt](machine/skills
 | `despertador [--lista]` | Resumes sessions waiting on CI, a release, a lease or a gate (timer every 60 s) |
 | `sesiones [--dias 7]` | Cost and wasted turns from the transcripts against the harness targets (timer at 05:30 into `~/.local/share/claude-harness/metricas/`) |
 
-## Slop rules
+## Slop gate
 
-[slop/](slop/) holds the shared ast-grep rules for agent slop (`as any`, `as unknown as`, swallowing
-`catch`, env defaults, `export *`, disables without a reason). A repository vendors the folder and runs
-`ast-grep scan -c slop/sgconfig.yml` inside its `slop-gate`; `slop/slop.test.mjs` proves each rule fires.
+[slop/](slop/) is the deterministic anti-slop gate a repository vendors as `scripts/slop/`, next to
+its own `config.json` (dentito and nomenclator do):
+
+- `slop-gate.mjs`: on the files a change touches, ast-grep with the shared rules (`as any`,
+  `as unknown as`, swallowing `catch`, env defaults, `export *`, disables without a reason), jscpd,
+  knip, squawk, ruff, vulture and dependency-cruiser, each enabled in `config.json`. Findings are
+  checked against a baseline that only shrinks (`--init` once, `--prune` after); a tool that cannot
+  run fails the gate.
+- `slop/slop.test.mjs` proves each ast-grep rule fires in `.ts` and `.tsx` and clean code passes.
 
 ## perfil
 

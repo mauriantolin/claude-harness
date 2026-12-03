@@ -1,5 +1,5 @@
-id: catch-traga
-message: "un catch que traga el error (vacío, solo loguea o devuelve un valor vacío): el error se propaga o se devuelve como valor"
+id: swallowed-catch
+message: "a catch that swallows the error (empty, only logs, or returns an empty value): propagate it or return it as a value"
 severity: error
 language: Tsx
 rule:

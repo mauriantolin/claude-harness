@@ -1,0 +1,11 @@
+id: env-default
+message: "an environment variable with a literal default: when it is missing the error shows up late and far away; validate it at startup"
+severity: error
+language: Tsx
+rule:
+  any:
+    - pattern: process.env.$X || $L
+    - pattern: process.env.$X ?? $L
+constraints:
+  L:
+    kind: string

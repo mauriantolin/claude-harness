@@ -1,5 +1,5 @@
 id: as-any
-message: "`as any` apaga el tipado; se tipa o se valida en el borde"
+message: "`as any` turns typing off; type it, or validate it at the boundary"
 severity: error
 language: Tsx
 rule:

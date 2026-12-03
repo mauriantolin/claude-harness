@@ -1,7 +1,0 @@
-id: export-estrella
-message: "`export *` re-exporta todo sin decir qué: se exporta por nombre lo que se usa afuera"
-severity: error
-language: Tsx
-rule:
-  kind: export_statement
-  regex: "^export \\* from "

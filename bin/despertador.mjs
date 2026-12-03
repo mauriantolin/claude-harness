@@ -30,7 +30,7 @@ function settled(req) {
 	}
 	if (evento === "lease") {
 		const lease = join(root, ".agents", "lease");
-		return existsSync(lease) && sh(lease, ["estado"], { cwd: root }).status === 0 ? `lease libre` : null;
+		return existsSync(lease) && sh(lease, ["status"], { cwd: root }).status === 0 ? `lease libre` : null;
 	}
 	if (evento === "gate") {
 		const r = sh("orca", ["orchestration", "gate-list", "--json"]);

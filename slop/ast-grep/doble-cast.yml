@@ -1,6 +1,0 @@
-id: doble-cast
-message: "`as unknown as`: un cast doble esconde que los tipos no cierran; se arregla el tipo o se valida con Zod en el borde"
-severity: error
-language: Tsx
-rule:
-  pattern: $E as unknown as $T

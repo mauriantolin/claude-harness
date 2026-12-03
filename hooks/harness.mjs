@@ -313,10 +313,11 @@ const surfaces = (contract) => [...read(contract).matchAll(/^[-*\s]*surface:\s*(
 // A wait the next turn cannot shorten: record it for the despertador, which resumes this terminal
 // when the event settles, and let the session stop instead of blocking it in a loop.
 function wake(input, root, rama, line) {
-	const [, evento, id] = /^esperando:\s*(\S+)\s*(.*)$/m.exec(line) ?? [null, "evento", line.trim()];
+	// `esperando: <evento> <id> [anything said for the person]`: the id is one word (a PR, a run, a sha).
+	const [, evento = "evento", id = "", nota = ""] = /^esperando:\s*(\S+)\s*(\S*)\s*(.*)$/m.exec(line) ?? [];
 	const dir = join(STATE, "despertar");
 	mkdirSync(dir, { recursive: true });
-	writeFileSync(join(dir, `${basename(input.session_id || `s-${Date.now()}`)}.json`), `${JSON.stringify({ session_id: input.session_id ?? null, cwd: input.cwd ?? null, root, rama, evento, id: id.trim(), terminal: process.env.ORCA_TERMINAL_HANDLE ?? null, ts: new Date().toISOString() })}\n`);
+	writeFileSync(join(dir, `${basename(input.session_id || `s-${Date.now()}`)}.json`), `${JSON.stringify({ session_id: input.session_id ?? null, cwd: input.cwd ?? null, root, rama, evento, id, nota, terminal: process.env.ORCA_TERMINAL_HANDLE ?? null, ts: new Date().toISOString() })}\n`);
 }
 
 // Every reason the session may not end yet, joined, so one block covers them all.

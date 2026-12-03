@@ -194,7 +194,7 @@ test("waiting by sleeping or by looping gh is refused; one blocking wait is not 
 });
 
 test("a repository's hecho.sh decides when a delivery is done (39-42)", () => {
-	const hecho = '#!/usr/bin/env bash\ncase "$(cat .agents/estado)" in hecho) exit 0;; siguiente) echo "siguiente: abrir el PR a preprod"; exit 10;; esperando) echo "esperando: ci 123"; exit 20;; esac\n';
+	const hecho = '#!/usr/bin/env bash\ncase "$(cat .agents/estado)" in hecho) exit 0;; siguiente) echo "siguiente: abrir el PR a preprod"; exit 10;; esperando) echo "esperando: ci 123 (CI corre en el PR)"; exit 20;; esac\n';
 	const dir = committed({ ".agents/hecho.sh": hecho, ".agents/estado": "hecho" });
 	const set = (s) => writeFileSync(join(dir, ".agents/estado"), s);
 	const stop = (t, session_id = "s-entrega") => run("stop", { cwd: dir, session_id, transcript_path: t });
