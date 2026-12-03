@@ -1,6 +1,6 @@
 # Gate run report schema v1
 
-Author one JSON report under `.agents/knowledge/runs/review-gate/` of the repository (gitignored). Generate its Markdown view with:
+Author one JSON report under `runs/review-gate/` of the repository's knowledge folder (gitignored): `.agents/knowledge/` unless `.agents/harness.md` names another. Generate its Markdown view with:
 
 ```bash
 scripts/gate.sh render <run-report.json> <run-report.md>
