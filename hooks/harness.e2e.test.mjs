@@ -5,7 +5,7 @@
 //
 // Ways it can fail, written before the tests:
 //   any event   1. a broken or empty payload makes it print or exit non-zero   2. HARNESS=off is ignored
-//   session     3. the workflow is not injected   4. a repository with .agents/ gets Railly's knowledge markers
+//   session     3. the workflow is not injected   4. a repository with .agents/ gets no knowledge folder made for it
 //   prompt      5. no classification line   6. the entrega line leaks into a repository without .agents/harness.md
 //   secrets     7. a key in Write, Edit or MultiEdit gets through (anthropic, aws, github, private key)
 //               8. a gitignored file, an .example or a ${VAR} database URL is refused (false positive)
@@ -84,7 +84,7 @@ test("broken payloads and the off switch produce nothing (1, 2)", () => {
 	assert.equal(run("session", { cwd: tmpdir() }, { HARNESS: "off" }), null);
 });
 
-test("session injects the workflow and no Railly knowledge root (3, 4)", () => {
+test("session injects the workflow and makes no knowledge folder (3, 4)", () => {
 	const plain = run("session", { cwd: tmpdir() });
 	assert.match(plain.hookSpecificOutput.additionalContext, /\| bug \|/);
 	const dir = repo({ ".agents/harness.md": "# binding\n" });
@@ -276,7 +276,7 @@ test("stop blocks only an unverified code edit, once (17-22)", () => {
 	assert.match(run("stop", { cwd: kit, transcript_path: main })?.reason ?? "", /feature login/);
 });
 
-test("Railly's contract is the one of the edited repository, not of the session's cwd (31, 32)", () => {
+test("The contract checked is the one of the edited repository, not of the session's cwd (31, 32)", () => {
 	// Seen live: a session in ~/repos/dentito edited the worktree ~/wt/tablas-data-table, whose contract
 	// existed, and was blocked 20+ times for "contract.md does not exist" in the main checkout.
 	const main = repo({ ".agents/harness.md": "x", ".agents/verify/fresh.sh": "exit 0\n" });
