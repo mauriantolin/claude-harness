@@ -17,7 +17,7 @@ const HOOKS = {
 	SessionStart: [["", `${H} session`, 120]],
 	UserPromptSubmit: [["", `${H} prompt`, 10]],
 	PreToolUse: [
-		["Write|Edit|MultiEdit|NotebookEdit|Bash", `${H} pre`, 15],
+		["Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|Agent|Task|Workflow|AskUserQuestion", `${H} pre`, 15],
 		["Bash", `bash "${REPO}/hooks/heavy-gate/hook.sh"`, 10],
 	],
 	PostToolUse: [["Write|Edit|MultiEdit", `${H} post`, 30]],
@@ -28,7 +28,8 @@ const HOOKS = {
 const OURS = new RegExp(`${REPO.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/hooks/|claude-harness/hooks/|\\.claude/hooks/(?:factory-loop-checkpoints|railly-root-worktree|restore-repo-skills|scan-secrets(?:-pre)?|guard-immutable-docs|format-touched)\\.`);
 // Settings the harness owns in every file. Compacting at 200k instead of near the model's full
 // window: in Nov-Dec 2026, 78% of the tokens went to turns whose context passed 200k.
-const KEYS = { autoCompactWindow: 200_000 };
+// Attribution is turned off where it is generated; the hook only catches what is typed by hand.
+const KEYS = { autoCompactWindow: 200_000, attribution: { commit: "", pr: "", sessionUrl: false } };
 
 export function files(home = homedir()) {
 	const list = new Set([join(home, ".claude", "settings.json")]);

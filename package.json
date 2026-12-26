@@ -7,8 +7,9 @@
 		"node": ">=20"
 	},
 	"scripts": {
-		"test": "node --test \"hooks/*.test.mjs\" \"hooks/*/*.test.mjs\" \"bin/*.test.mjs\" \"slop/*.test.mjs\"",
+		"test": "node --test \"hooks/*.test.mjs\" \"hooks/*/*.test.mjs\" \"machine/*.test.mjs\" \"bin/*.test.mjs\" \"slop/*.test.mjs\"",
 		"test:live": "HARNESS_LIVE=1 node --test hooks/harness.e2e.test.mjs",
-		"check": "node machine/settings.mjs --check && npm test"
+		"coherencia": "node machine/coherencia.mjs",
+		"check": "node machine/settings.mjs --check && node machine/coherencia.mjs && npm test"
 	}
 }

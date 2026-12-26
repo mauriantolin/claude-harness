@@ -27,6 +27,15 @@
 //   entrega     39. hecho.sh 10 lets the session end   40. hecho.sh 20 blocks, or leaves no wake request
 //               41. hecho.sh runs on main   42. a declared delivery with no edit yet is not judged
 //               43. a contract whose surface the edits never touch blocks the session
+//               44. the same step repeated for ever loops   45. progress is cut short after one block
+//               46. a wait without Orca ends with nothing to wake it   47. a wait already running is asked for again
+//               48. a trivial contract still demands the untangle pass
+//   refusals    49. a tool trailer or footer reaches a commit or a PR, typed or in a file   50. plain mentions are refused
+//               51. a login or account switch runs outside a profile   52. a profile's own, or a message naming one, is refused
+//               53. uncommitted work is discarded   54. the same command on a clean tree is refused
+//               55. an agent starts unasked   56. one the user asked for is refused   57. a question stops the work
+//               58. PowerShell goes around any of these
+//   commands    59. esperar ends before the event settles, or never   60. a reported problem is lost
 //   settings    23. apply is not idempotent   24. Orca's hooks or other keys are lost   25. old harness hooks survive
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -209,11 +218,17 @@ test("a repository's hecho.sh decides when a delivery is done (39-42)", () => {
 	assert.equal(next?.decision, "block");
 	assert.match(next.reason, /siguiente: abrir el PR a preprod/);
 	set("esperando");
-	assert.equal(stop(done, "s-espera"), null);
+	const orca = { ORCA_TERMINAL_HANDLE: "t-1" };
+	assert.equal(run("stop", { cwd: dir, session_id: "s-espera", transcript_path: done }, orca), null);
 	const req = JSON.parse(readFileSync(join(STATE, "despertar", "s-espera.json"), "utf8"));
 	assert.equal(req.evento, "ci");
 	assert.equal(req.id, "123");
 	assert.equal(req.rama, "feat");
+	// Without Orca nothing types into the terminal: the session starts its own wait and is woken by it.
+	const alone = (extra) => run("stop", { cwd: dir, session_id: "s-sola", transcript_path: done, ...extra }, { ORCA_TERMINAL_HANDLE: "" });
+	assert.match(alone().reason, /esperar ci 123. with run_in_background/);
+	assert.equal(alone({ background_tasks: [{ id: "b", type: "shell", status: "running", command: "esperar ci 123" }] }), null);
+	assert.equal(alone({ stop_hook_active: true }), null);
 	// Declared with Skill(entrega) and no edit yet: judged all the same.
 	set("siguiente");
 	assert.equal(stop(transcript(dir, ["Skill", { skill: "entrega" }]))?.decision, "block");
@@ -223,11 +238,109 @@ test("a repository's hecho.sh decides when a delivery is done (39-42)", () => {
 	assert.equal(stop(transcript(dir, ["Edit", { file_path: join(dir, "a.js") }], ["Skill", { skill: "untangle-codebase" }], ["Bash", { command: "pnpm test" }])), null);
 });
 
+test("a delivery is carried on step after step, and let go only when one step is stuck (44, 45)", () => {
+	const dir = committed({ ".agents/hecho.sh": '#!/usr/bin/env bash\necho "siguiente: $(cat .agents/paso)"; exit 10\n', ".agents/paso": "uno" });
+	const t = transcript(dir, ["Skill", { skill: "entrega" }]);
+	const stop = () => run("stop", { cwd: dir, session_id: "s-pasos", stop_hook_active: true, transcript_path: t });
+	for (const paso of ["uno", "dos", "tres", "cuatro", "cinco"]) {
+		writeFileSync(join(dir, ".agents/paso"), paso);
+		assert.match(stop()?.reason ?? "", new RegExp(paso));
+	}
+	assert.ok(stop() && stop());
+	assert.equal(stop(), null, "the same step came back a fourth time");
+	assert.match(readFileSync(join(STATE, "problemas.jsonl"), "utf8"), /atascado.*cinco/);
+	run("prompt", { cwd: dir, session_id: "s-pasos" });
+	assert.ok(stop(), "a new request starts the count over");
+});
+
+test("a trivial contract of this branch needs no untangle pass (48)", () => {
+	const contract = (rama) => `# c\nintent: mechanical change   class: trivial\nrama: ${rama}\n`;
+	const dir = committed({ ".agents/verify/fresh.sh": "exit 0\n", ".agents/verify/contract.md": contract("feat") });
+	const t = transcript(dir, ["Edit", { file_path: join(dir, "a.js") }], ["Bash", { command: "pnpm test" }]);
+	assert.equal(run("stop", { cwd: dir, transcript_path: t }), null);
+	writeFileSync(join(dir, ".agents/verify/contract.md"), contract("otra"));
+	assert.match(run("stop", { cwd: dir, transcript_path: t }).reason, /untangle:/);
+});
+
 test("a contract whose surface the edits never touch belongs to other work (43)", () => {
 	const kit = repo({ ".agents/verify/fresh.sh": "echo 'feature cobro: no observation' >&2; exit 1\n", ".agents/verify/contract.md": "# c\n## Change surface\n- surface: src/billing/*\n" });
 	const t = (f) => transcript(kit, ["Edit", { file_path: join(kit, f) }], ["Skill", { skill: "untangle-codebase" }], ["Bash", { command: "pnpm test" }]);
 	assert.equal(run("stop", { cwd: kit, transcript_path: t("src/other.js") }), null);
 	assert.match(run("stop", { cwd: kit, transcript_path: t("src/billing/x.js") })?.reason ?? "", /feature cobro/);
+});
+
+const shell = (dir, command, tool_name = "Bash") => run("pre", { cwd: dir, tool_name, tool_input: { command } });
+
+test("no trace of the tool reaches git history or GitHub (49, 50, 58)", () => {
+	const dir = committed({ "a.js": "1\n" });
+	const trailer = "Co-Authored-By: Claude Opus <noreply@anthropic.com>";
+	writeFileSync(join(dir, "body.md"), "Fix\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n");
+	writeFileSync(join(dir, "clean.md"), "Fix the hooks of claude-harness\n");
+	assert.ok(denied(shell(dir, `git commit -m "fix: x\n\n${trailer}"`)));
+	assert.ok(denied(shell(dir, `git commit -F - <<'EOF'\nfix: x\n\n${trailer}\nEOF`)));
+	assert.ok(denied(shell(dir, "perfil casal -- gh pr create --base preprod --body-file body.md")));
+	assert.ok(denied(shell(dir, "gh pr comment 3 --body 'see https://claude.ai/code/session_1'")));
+	assert.ok(denied(shell(dir, `git commit -m 'x ${trailer}'`, "PowerShell")));
+	assert.equal(shell(dir, "git commit -m 'docs: how claude-harness installs'"), null);
+	assert.equal(shell(dir, "gh pr create --body-file clean.md"), null);
+	assert.equal(shell(dir, "git commit -m 'x' -m 'Co-Authored-By: Ana <ana@example.com>'"), null);
+	assert.equal(shell(dir, "grep -rn 'Co-Authored-By: Claude' ."), null);
+});
+
+test("accounts change only inside a profile (51, 52, 58)", () => {
+	const dir = committed({ "a.js": "1\n" });
+	for (const c of ["gh auth switch -u x", "cd /tmp && gh auth login", "vercel login", "neon auth", "aws sso login", "aws configure", "gcloud auth login", "git config --global user.email a@b.c", "perfil x -- gh auth switch", "bash -c 'gh auth logout'", "FOO=1 gh auth login"])
+		assert.ok(denied(shell(dir, c)), c);
+	assert.ok(denied(shell(dir, "gh auth login", "PowerShell")));
+	for (const c of ["perfil casal -- gh pr list", "perfil casal -- aws sso login", "gh auth status", "aws configure list", "git config --local user.name x", "git config --global --get user.name", "git commit -m 'docs: never run gh auth switch'", "cat <<'EOF' > /tmp/n.md\ngh auth switch\nEOF"])
+		assert.equal(shell(dir, c), null, c);
+});
+
+test("uncommitted work is not thrown away; a clean tree may be reset (53, 54)", () => {
+	const dir = committed({ "a.js": "1\n" });
+	const all = ["git reset --hard origin/preprod", "git checkout -- a.js", "git checkout .", "git restore a.js", "git clean -fd"];
+	for (const c of all) assert.equal(shell(dir, c), null, `clean: ${c}`);
+	writeFileSync(join(dir, "a.js"), "2\n");
+	for (const c of all) assert.ok(denied(shell(dir, c)), `dirty: ${c}`);
+	assert.ok(denied(run("pre", { cwd: tmpdir(), tool_name: "Bash", tool_input: { command: `cd ${dir} && git reset --hard` } })));
+	assert.ok(denied(shell(dir, "git stash drop")));
+	assert.ok(denied(shell(dir, "git push --force origin feat")));
+	for (const c of ["git push --force-with-lease origin feat", "git restore --staged a.js", "git checkout -b otra", "git reset --soft HEAD~1", "git stash"]) assert.equal(shell(dir, c), null, c);
+});
+
+test("agents and questions only when the person asked for them (55, 56, 57)", () => {
+	const dir = repo();
+	const says = (...texts) => {
+		const f = join(dir, `u-${Math.random().toString(36).slice(2)}.jsonl`);
+		writeFileSync(f, texts.map((t) => `${JSON.stringify(typeof t === "string" ? { type: "user", origin: { kind: "human" }, message: { content: t } } : t)}\n`).join(""));
+		return f;
+	};
+	const call = (tool_name, t) => run("pre", { cwd: dir, tool_name, transcript_path: t, tool_input: { prompt: "x" } });
+	const woken = { type: "user", origin: { kind: "task-notification" }, message: { content: "<task-notification> agent done" } };
+	const result = { type: "user", message: { content: [{ type: "tool_result", content: "agentes" }] } };
+	for (const tool of ["Agent", "Workflow"]) {
+		assert.ok(denied(call(tool, says("arreglá el login"))));
+		assert.ok(denied(call(tool, says("arreglá el login", woken, result))));
+		assert.ok(denied(call(tool, says("revisalo sin subagentes"))));
+		assert.equal(call(tool, says("revisalo con tres agentes", woken, result)), null);
+		assert.equal(call(tool, says("<command-name>/code-review</command-name>")), null);
+	}
+	assert.ok(denied(call("AskUserQuestion", says("arreglá el login"))));
+	assert.equal(call("AskUserQuestion", says("haceme todas las preguntas que necesites")), null);
+	assert.equal(run("pre", { cwd: dir, tool_name: "AskUserQuestion", transcript_path: says("x"), tool_input: {} }, { HARNESS_ASK: "off" }), null);
+});
+
+test("esperar ends when the event settles; problema keeps what a session reports (59, 60)", () => {
+	const dir = committed({ ".agents/lease": "#!/usr/bin/env bash\nn=$(cat n 2>/dev/null || echo 0); echo $((n + 1)) > n; [ $n -ge 2 ]\n" });
+	spawnSync("chmod", ["+x", join(dir, ".agents/lease")]);
+	const bin = (name, args) => spawnSync("node", [join(HERE, "../bin", name), ...args], { cwd: dir, encoding: "utf8", env: { ...process.env, ESPERAR_MS: "50" }, timeout: 20_000 });
+	const r = bin("esperar.mjs", ["lease", "otra-rama"]);
+	assert.equal(r.status, 0, r.stderr);
+	assert.match(r.stdout, /lease libre/);
+	assert.equal(readFileSync(join(dir, "n"), "utf8").trim(), "3");
+	assert.equal(bin("esperar.mjs", ["lease"]).status, 2);
+	assert.equal(bin("problema.mjs", ["el", "MCP no conecta"]).status, 0);
+	assert.match(bin("problema.mjs", []).stdout, /sesion\t.*el MCP no conecta/);
 });
 
 test("post formats the touched file with the repository's prettier (16)", () => {
@@ -312,6 +425,7 @@ test("settings: idempotent, keeps foreign hooks and keys, replaces old harness h
 	assert.deepEqual(apply(structuredClone(once)), once);
 	assert.equal(once.model, "opus");
 	assert.deepEqual(once.statusLine, before.statusLine);
+	assert.deepEqual(once.attribution, { commit: "", pr: "", sessionUrl: false });
 	assert.deepEqual(once.hooks.Stop[0].hooks, [orca]);
 	assert.deepEqual(once.hooks.PostToolUse[0].hooks, [orca]);
 	const all = JSON.stringify(once);

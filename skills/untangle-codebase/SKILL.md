@@ -1,6 +1,6 @@
 ---
 name: untangle-codebase
-description: Anti-slop pass. Required before ending any session that edited code (the Stop hook checks it): untangle the change so it adds no hidden links, needless links, surplus or special cases. With the argument `all`, untangle the whole codebase.
+description: Anti-slop pass. Runs on every code change before its session ends, except one whose contract is trivial (the Stop hook checks it): untangle the change so it adds no hidden links, needless links, surplus or special cases. With the argument `all`, untangle the whole codebase.
 argument-hint: "[all | area to focus on]"
 ---
 
