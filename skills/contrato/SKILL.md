@@ -18,7 +18,7 @@ Read the request (and its issue or PR, if any) and only enough code to test its 
 | feature / behavior change | a contract |
 | mechanical change | a contract whose acceptance is "behavior unchanged" |
 
-Ambiguity defaults to investigation, never to implementation.
+When the request is ambiguous, investigate until the code or the docs settle it; what stays open is a decision to take and write down (§4).
 
 ## 2. Size class
 
@@ -48,16 +48,15 @@ rama: <branch>
 - surface: <glob of paths this work may touch>
 ## Non-goals
 - N1: <out of scope>
-## Unknowns
-- <open question, or none>
+## Decisions
+- <what was open, the option taken, why, how to undo it; or none>
 ```
 
 Every item names a driver: `observe: check` when `check.sh` proves it, `observe: <feature>` for a driver in `.agents/verify/`, or `observe: none (<reason>)` as a visible gap. `rama:` ties the contract to its branch so it never blocks another checkout.
 
-## 4. Continue or stop
+## 4. Decide and continue
 
-- `trivial` / `normal` with no unknown that changes the shape: continue with `entrega`.
-- `heavy`, or an unknown that changes what gets built: show the contract and stop for the human (in a dispatched worker: `orca orchestration ask`).
+Continue with `entrega` in the same turn. A `heavy` change compares two shapes first (cost, risk, how each is undone) and takes the one that is easiest to undo. An unknown that changes what gets built is settled the same way, under `## Decisions`, and the PR repeats it so the person can overrule it later.
 
 ## Rules
 

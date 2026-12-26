@@ -1,58 +1,57 @@
 ---
 name: entrega
-description: "Take one change from request to delivered on the landing branch (preprod, preview) without stopping: contrato → implement → observe → gate → push → CI → promote → observe on the landing environment, ending only when .agents/hecho.sh exits 0. Uses .agents/autoridad.yml so delegated actions are never asked about. Use when the user says take this to preprod/preview, fix this, implement this, or resume an interrupted change. Not for a question with no code change, or for reviewing someone else's PR (gate)."
+description: "Take one change from request to delivered on the landing branch (preprod, preview) without stopping: contrato → implement → verify → untangle → gate → push → CI → land → observe on the landing environment, ending only when .agents/hecho.sh exits 0. Use when the user says take this to preprod/preview, fix this, implement this, or resume an interrupted change. Not for a question with no code change, or for reviewing someone else's PR (gate)."
 ---
 
 # Entrega
 
 ```text
-contrato → implement → observe → gate → push → ci-wait → promote → observe on landing → hecho.sh = 0
+contrato → implement → verify → untangle → gate → push → CI → land → observe on landing → hecho.sh = 0
 ```
 
-The run ends when `bash .agents/hecho.sh` exits 0, not when the work looks done.
+The run ends when `bash .agents/hecho.sh` exits 0, not when the work looks done. It exits 10 with the next step (do it) or 20 with what it waits on (wait in the background, §5). The Stop hook sends you back to that step until it is done.
+
+The repository's `.agents/harness.md` says how each step is done there and wins over this file. Who may do what is in the workflow's **Authority** and the repository's `.agents/autoridad.yml`.
 
 ## 0. Enter
 
-1. `estado` (one JSON line: branch, base, PR, CI, lease, contract, hecho). Do not re-derive it with git and gh.
-2. Work in a worktree (the repository's convention), never in the main checkout.
-3. No contract for this branch: run `contrato`. Kit missing (`.agents/verify/`): name the gap.
-4. Read `.agents/autoridad.yml`. Every action under `delegado` is already authorized by the user: do it, never ask. Actions under `humano` go to step 7.
-5. Enter at the earliest step whose evidence is missing or stale for the current tree. A handoff note is a lead, not evidence.
+1. `estado` (one JSON line: branch, base, PR, CI, lease, contract, hecho) instead of deriving it with git and gh.
+2. Work in a worktree made the repository's way: other sessions use the main checkout.
+3. No contract for this branch: `contrato`. No `.agents/verify/`: name the gap.
+4. Enter at the earliest step whose evidence is missing or stale for the current tree. A handoff note is a lead, not evidence.
 
 ## 1. Implement
 
-Unverified bug: run its driver first and see it fail; if it passes, the bug is not reproduced, say so and stop. Then the smallest change that satisfies the contract. Edit files with Edit/Write (shell rewrites of tracked files are refused). Load the owner skill of each surface the repository's `routing.md` names before editing it. Do the work in this session: no subagents unless the user asked for them.
+A bug nobody has reproduced: run its driver first and see it fail. If it passes, look for the condition that makes it fail (data, account, browser, version) before you report it as not reproduced. Then the smallest change that satisfies the contract.
 
-## 2. Observe
+## 2. Verify
 
-`bash .agents/verify/check.sh`, then `bash .agents/verify/observe.sh <feature>` for every contract feature, then `fresh.sh` must exit 0. Read each output; prefer text (ARIA snapshot, test output) over screenshots, and screenshots at ≤1000 px. A failure returns to step 1 with the evidence, not a retry of the same thing. Two reversals on the same pair of behaviors: the change surface is wrong, back to `contrato`.
+`Skill(verify)`: every contract feature observed on this tree, `fresh.sh` at 0. A failure returns to step 1 with its evidence. Two reversals on the same pair of behaviors mean the change surface is wrong: back to `contrato`.
 
-## 3. Gate
+## 3. Untangle
 
-Run `gate` (profile by class: trivial → mechanical, normal → standard, heavy → high-risk). It includes the repository's slop gate. A lens that edits code returns to step 2.
+`Skill(untangle-codebase)` on the change, unless its contract is `trivial`. What it edits is verified again.
 
-## 4. Push and CI
+## 4. Gate
 
-Stage explicit paths (never `git add -A`); `gate.sh scope` passes. PR body in a file, `gate.sh prbody` passes. Push and open or update the PR against the landing branch. If the repository has a lease (`.agents/lease`), take it before any rehearsal or promote against the shared environment and release it after. Then `ci-wait <pr>` with run_in_background; never poll and never sleep. While it runs, the Stop hook lets you stop with `esperando: ci <pr>` and the despertador resumes you.
+`gate` on the finished change, once (profile by class: trivial → mechanical, normal → standard, heavy → high-risk). A lens that edits code returns to step 2.
 
-## 5. Promote and observe on landing
+## 5. Push and CI
 
-With CI green, promote to the landing branch (the repository's command, e.g. `pnpm promote preprod`). Wait for its release the same way (`esperando: release …`). Then run the contract drivers against the landing environment and keep their artifacts.
+Stage explicit paths; `gate.sh scope` passes. PR body in a file, `gate.sh prbody` passes. Push once, when the change is ready: every push runs CI again. Open or update the PR against the landing branch, as a draft where the repository asks for it.
 
-## 6. Done
+Wait with `ci-wait <pr>` in the background. Read a red check's log and fix its cause. Rerun without a change only for a failure outside the diff (network, a runner), once; a test that fails and passes on the same code is a defect to fix or report, not to skip.
 
-`bash .agents/hecho.sh` exits 0: report per contract item, the evidence paths and the landing SHA. Exit 10 prints the next step: do it. Exit 20 prints what it waits on: stop; you will be resumed.
+## 6. Land and observe
 
-## 7. Human items
+Several branches ready at once land one at a time, in the order that avoids conflicts, each brought up to date with the base before its last CI run.
 
-Only what `autoridad.yml` lists under `humano` (main, production data, product decisions). In a dispatched worker: `orca orchestration ask` and continue with anything that does not depend on the answer. In a direct session: one question, with the exact action proposed. Never ask for a `delegado` action.
+Where the repository has a lease (`.agents/lease`), take it before a rehearsal or a landing on the shared environment and release it after. Land with the repository's command: `hecho.sh` prints it (a promote, or the PR's auto-merge). Wait for the release the same way, then run the contract drivers against the landing environment and keep their artifacts.
+
+## 7. Report
+
+Per contract item: its evidence path. Then the landing SHA, the decisions you took and why, and what is left for the person with its exact command. When the request named production, go on to it as the repository says and report that too.
 
 ## Handoff
 
-When the cycle must end open (context near its limit, a human item pending), append `## Handoff` to the contract: step, exact tree (HEAD, `fresh.sh` result), what is unverified, the next command.
-
-## Rules
-
-- A step ends when its command says so.
-- Authority for one action never implies another outside `delegado`.
-- A finding that something is unused or removable states what was observed and from where; unobserved preconditions make it `needs-human`.
+When the cycle has to end open (context near its limit), append `## Handoff` to the contract: step, exact tree (HEAD, `fresh.sh` result), what is unverified, the next command.

@@ -5,7 +5,7 @@ description: "Gate one exact diff before push or PR: deterministic checks first 
 
 # Gate
 
-Decides whether one exact diff is ready to be delivered. Machine checks before judgment: a lens never re-checks what a script already decided.
+Decides whether one exact diff is ready to be delivered. It runs once, over the finished change. Machine checks before judgment: a lens never re-checks what a script already decided.
 
 ## 1. Identity
 
@@ -39,6 +39,7 @@ One of `pass`, `findings`, `incomplete`. When the repository wants a JSON report
 
 ## Rules
 
-- A finding is fixed or acknowledged with evidence, never skipped silently.
+- A finding names `file:line`, what goes wrong and with which input. It is fixed or acknowledged with evidence. At most five nits; generated files and lockfiles are not reviewed.
+- The repository's `REVIEW.md`, when it exists, adds what to look for there.
 - A missing environment or tool is a named gap, not a pass.
 - Freeze the tree while a pass runs; an edit returns to step 1.

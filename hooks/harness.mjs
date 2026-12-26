@@ -1,19 +1,21 @@
 #!/usr/bin/env node
 // The harness: one hook for every event, registered globally by machine/settings.mjs.
 //   node hooks/harness.mjs <session|prompt|pre|post|stop>   (payload on stdin)
-// It never throws at Claude Code: a broken payload or a bug ends in exit 0 with no output.
+// It never throws at Claude Code: a broken payload ends in exit 0 with no output, and a bug here is
+// recorded as a problem (bin/problema.mjs) so `npm run check` shows it.
 // HARNESS=off disables all of it (and HARNESS_<PART>=off one part: WORKFLOW, ROUTE, SECRETS,
-// IMMUTABLE, BASHWRITE, POLL, FORMAT, VERIFY, ENTREGA, UNTANGLE).
+// IMMUTABLE, BASHWRITE, POLL, ATTRIBUTION, ACCOUNTS, DISCARD, SUBAGENTS, ASK, FORMAT, VERIFY,
+// ENTREGA, UNTANGLE).
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { git, hecho } from "../bin/lib/repo.mjs";
+import { problema, STATE } from "../bin/lib/state.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const STATE = process.env.HARNESS_STATE_DIR || join(homedir(), ".local/state/claude-harness");
 const on = (part) => process.env.HARNESS !== "off" && process.env[`HARNESS_${part}`] !== "off";
 const read = (f) => {
 	try {
@@ -89,15 +91,16 @@ function restoreSkills(root) {
 
 // ---- prompt: one line per request keeps the classification from drifting in long sessions.
 function prompt(input) {
+	rmSync(stepFile(input), { force: true });
 	if (!on("WORKFLOW")) return;
 	const root = git(input.cwd || process.cwd(), "rev-parse", "--show-toplevel");
-	let line = "[harness] Start your reply with `[type]` from the workflow table, as text before any tool call, then follow that row.";
+	let line = "[harness] Start your reply with `[type]` from the workflow table, as text before any tool call, then follow that row to its end without asking.";
 	if (root && existsSync(join(root, ".agents", "harness.md")))
 		line += " This repository binds it in .agents/harness.md: a change to deliver goes through Skill(entrega) before any edit; a trivial or docs-only change does not.";
 	out("UserPromptSubmit", { additionalContext: line });
 }
 
-// ---- pre: route-guard, secrets, immutable records.
+// ---- pre: what a tool call may not do, then the route.
 const SECRETS = [
 	["private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
 	["anthropic key", /sk-ant-[A-Za-z0-9_-]{20,}/],
@@ -208,8 +211,13 @@ function route(input, files) {
 		deny(input.tool_name === "Bash" ? `${why} (This command writes or runs code that names that path.)` : why);
 		return true;
 	}
-	const budget = Math.floor(9000 / found.length);
-	const text = found.map(([m, f]) => `## ${m} (${f})\n${read(f).slice(0, budget)}`).join("\n\n");
+	const budget = Math.floor(8600 / found.length);
+	const text = found
+		.map(([m, f]) => {
+			const body = read(f);
+			return `## ${m} (${f})\n${body.slice(0, budget)}${body.length > budget ? `\n[cut here: Read ${f} for the rest before you go on]` : ""}`;
+		})
+		.join("\n\n");
 	mkdirSync(dirname(handedFile(input)), { recursive: true });
 	writeFileSync(handedFile(input), JSON.stringify([...handedSkills(input), ...miss.missing]));
 	out("PreToolUse", { additionalContext: `route: ${miss.rel} is owned by ${miss.missing.join(", ")} (.agents/routing.md). Its instructions follow; this change and every later one on that surface follow them.\n\n${text}` });
@@ -252,16 +260,99 @@ export function polling(command) {
 	return null;
 }
 
+// The simple commands of a shell line, without heredoc bodies or quoted prose, so a commit message
+// that mentions a command is not that command. `bash -c "…"` is read inside. A guard rail for the
+// agent, not a sandbox: an alias or a script that runs the command is not seen.
+export function commands(line) {
+	if (typeof line !== "string") return [];
+	const inner = [...line.matchAll(/\b(?:ba|z)?sh\s+-\w*c\s+(['"])([\s\S]*?)\1/g)].flatMap((m) => commands(m[2]));
+	const bare = line
+		.replace(/<<-?\s*(['"]?)(\w+)\1[\s\S]*?^[ \t]*\2[ \t]*$/gm, " ")
+		.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, (s) => (/\s/.test(s) ? "''" : s.slice(1, -1)));
+	return [...bare.split(/&&|\|\||[;|&\n]/).map((s) => s.trim().replace(/^(?:[({]\s*|\w+=\S*\s+|(?:env|sudo|command|exec|time)\s+)+/, "")).filter(Boolean), ...inner];
+}
+
+// A login or an account switch outside a profile changes the account of every other session.
+const ACCOUNT = /^(?:gh\s+auth\s+(?:login|setup-git)|(?:vercel|vc)\s+(?:login|logout|switch)|neon(?:ctl)?\s+auth|aws\s+(?:login|logout|sso\s+log(?:in|out)|configure(?!\s+(?:list|get|export)))|gcloud\s+auth\s+(?:login|revoke|application-default)|supabase\s+log(?:in|out))\b/;
+const SWITCH = /\bgh\s+auth\s+(?:switch|logout)\b/;
+const GLOBAL_GIT = /^git\s+config\s+(?:--\S+\s+)*--global\s+(?!--get|--list|-l\b)(?:--\S+\s+)*(?:user\.|credential)/;
+export const accountChange = (line) => commands(line).find((c) => ACCOUNT.test(c) || SWITCH.test(c) || GLOBAL_GIT.test(c)) ?? null;
+
+// Commands that throw away work nobody committed, on a tree that has some.
+const DISCARD = /^git\s+(?:-C\s+\S+\s+)?(?:reset\s+(?:\S+\s+)*--hard|checkout\s+(?:\S+\s+)*(?:--|\.)(?:\s|$)|restore\s+(?!.*--staged)|clean\s+(?:\S+\s+)*-\w*f)/;
+const LOSS = /^git\s+(?:-C\s+\S+\s+)?(?:stash\s+(?:drop|clear)|push\s+(?:\S+\s+)*(?:--force|-f)(?:\s|$))/;
+export function discards(line, cwd) {
+	let dir = cwd;
+	for (const c of commands(line)) {
+		const cd = /^cd\s+(\S+)/.exec(c);
+		if (cd) dir = resolve(dir, cd[1].replace(/^~(?=\/|$)/, homedir()));
+		if (LOSS.test(c)) return c;
+		if (DISCARD.test(c) && git(resolve(dir, /^git\s+-C\s+(\S+)/.exec(c)?.[1] ?? "."), "status", "--porcelain")) return c;
+	}
+	return null;
+}
+
+// A trace of the tool in what reaches git history or GitHub, in the command or in the file it sends.
+const TRACE = /Co-Authored-By:[^\n]*\b(?:claude|anthropic|openai|codex|copilot|gemini)\b|Claude-Session:|claude\.ai\/(?:code\/)?(?:session|share)|Generated with \[?Claude/i;
+export function attribution(line, cwd) {
+	if (typeof line !== "string" || !/\bgit\b[^\n]*\b(?:commit|tag|merge|notes)\b|\bgh\b[^\n]*\b(?:pr|issue|release|api)\b/.test(line)) return null;
+	const files = [...line.matchAll(/(?:\s-F|--file|--body-file|--notes-file)[=\s]+['"]?([^\s'"]+)/g)].map((m) => resolve(cwd, m[1])).filter((f) => existsSync(f) && statSync(f).isFile());
+	return TRACE.exec([line, ...files.map(read)].join("\n"))?.[0] ?? null;
+}
+
+// The last thing the person typed: not a tool result, an injected skill, or a turn Claude Code began.
+export function lastRequest(transcript) {
+	for (const line of (transcript ?? "").split("\n").reverse()) {
+		if (!line.includes('"user"')) continue;
+		try {
+			const e = JSON.parse(line);
+			if (e.type !== "user" || e.isMeta || (e.origin && e.origin.kind !== "human")) continue;
+			const c = e.message?.content;
+			const text = typeof c === "string" ? c : (c ?? []).some((b) => b.type === "tool_result") ? "" : (c ?? []).map((b) => b.text ?? "").join("\n");
+			if (text.trim() && !/^\s*<(?:task-notification|system-reminder)/.test(text)) return text;
+		} catch {}
+	}
+	return "";
+}
+const NO_AGENTS = /\b(?:sin|no|without|never|nunca)\s+(?:\S+\s+){0,2}(?:sub-?)?agent/i;
+const WANTS_AGENTS = /\b(?:sub-?)?agent(?:e|es|s)?\b|\bworkflows?\b|\bultracode\b|\bfork\b|<command-name>\/?(?:code-review|simplify|security-review|batch)\b/i;
+const WANTS_QUESTIONS = /\bpregunt(?:a|á|ame|as|en|ame|arme)\w*|\bhac[eé]me\b.*\bpreguntas\b|\bask me\b|\binterview me\b|\bentrevist/i;
+
+// One reason to refuse a call before it runs, or null.
+function refusal(input) {
+	const t = input.tool_name;
+	const i = input.tool_input ?? {};
+	const cwd = input.cwd || process.cwd();
+	if (AGENT_TOOLS.has(t) && on("SUBAGENTS")) {
+		const asked = lastRequest(read(input.transcript_path));
+		if (!WANTS_AGENTS.test(asked) || NO_AGENTS.test(asked)) return `${t}: the user did not ask for agents in this request. Do the work in this session.`;
+	}
+	if (t === "AskUserQuestion" && on("ASK") && !WANTS_QUESTIONS.test(lastRequest(read(input.transcript_path))))
+		return "The user wants the work finished without questions. Take the option that is easiest to undo and fits the request and the repository's rules, write the decision and its reason where the change is delivered (contract, PR body), and go on. What only the person can do goes in the final report, after everything else is done.";
+	if (!SHELLS.has(t)) return null;
+	const account = on("ACCOUNTS") && accountChange(i.command);
+	if (account) return `${account}: it changes the account every other session on this machine uses. Run the CLI inside a profile, \`perfil <name> -- <command>\`; a missing login is the user's (\`! perfil <name> login <service>\`): list it in the final report and go on with the rest.`;
+	const lost = on("DISCARD") && discards(i.command, cwd);
+	if (lost) return `${lost}: it destroys work that is not in any commit or on the remote. Commit first (a WIP commit on your branch is fine), restore one file from a copy, or push with --force-with-lease.`;
+	const trace = on("ATTRIBUTION") && attribution(i.command, cwd);
+	if (trace) return `"${trace}": nothing that reaches git history or GitHub names the tool. Remove that line and run it again.`;
+	return null;
+}
+const SHELLS = new Set(["Bash", "PowerShell"]);
+const AGENT_TOOLS = new Set(["Agent", "Task", "Workflow"]);
+
 function pre(input) {
 	const t = input.tool_name;
 	const i = input.tool_input ?? {};
 	const cwd = input.cwd || process.cwd();
 	const editing = EDIT_TOOLS.has(t);
+	const no = refusal(input);
+	if (no) return deny(no);
 	// Only a foreground wait rereads the context: a run_in_background command or a Monitor's command
 	// (which reaches this hook as Bash, told apart by its timeout_ms) wakes the session once.
 	if (t === "Bash" && on("POLL") && !i.run_in_background && i.timeout_ms === undefined) {
 		const how = polling(i.command);
-		if (how) return deny(`${how}: wait with one blocking command instead, \`ci-wait <pr|sha|run-id>\` with run_in_background (you are woken when it ends), a run_in_background until-loop, or the Monitor tool. Polling in the foreground rereads the whole context every round.`);
+		if (how) return deny(`${how}: wait with one blocking command instead, \`ci-wait <pr|sha|run-id>\` or \`esperar <ci|release|lease|gate> <id>\` with run_in_background (you are woken when it ends), a run_in_background until-loop, or the Monitor tool. Polling in the foreground rereads the whole context every round.`);
 	}
 	if (t === "Bash" && on("BASHWRITE")) {
 		const tracked = bashTrackedWrites(i.command, cwd);
@@ -322,15 +413,40 @@ function wake(input, root, rama, line) {
 	writeFileSync(join(dir, `${basename(input.session_id || `s-${Date.now()}`)}.json`), `${JSON.stringify({ session_id: input.session_id ?? null, cwd: input.cwd ?? null, root, rama, evento, id, nota, terminal: process.env.ORCA_TERMINAL_HANDLE ?? null, ts: new Date().toISOString() })}\n`);
 }
 
+// How many times in a row this session was sent back to the same step. A step that repeats is stuck,
+// a new one is progress; the count starts over with every request.
+const STUCK = 3;
+const stepFile = (input) => join(STATE, "pasos", `${basename(input.session_id || "sin-sesion")}.json`);
+function repeated(input, line) {
+	let last = {};
+	try {
+		last = JSON.parse(read(stepFile(input)) || "{}");
+	} catch {}
+	const n = last.line === line ? last.n + 1 : 1;
+	mkdirSync(dirname(stepFile(input)), { recursive: true });
+	writeFileSync(stepFile(input), JSON.stringify({ line, n }));
+	return n;
+}
+const waiting = (input) => (input.background_tasks ?? []).some((b) => /\b(?:esperar|ci-wait|despertador)\b/.test(`${b.command ?? ""} ${b.description ?? ""}`));
+
+// The class a contract gives its change, when it is this branch's contract.
+function contractClass(root) {
+	const text = read(join(root, ".agents", "verify", "contract.md"));
+	const rama = /^rama:\s*(\S+)/m.exec(text)?.[1];
+	return rama && rama === git(root, "rev-parse", "--abbrev-ref", "HEAD") ? (/\bclass:\s*(\w+)/.exec(text)?.[1] ?? null) : null;
+}
+
 // Every reason the session may not end yet, joined, so one block covers them all.
 // `delegated` is the subagents' transcripts: an implementer subagent's edits are this session's change.
 // A repository is checked where the session changed code, not where it sits: a session in the main
 // checkout edits a worktree under ~/wt/, whose contract is the one that counts. A repository with
 // `.agents/hecho.sh` is judged by it (0 done, 10 the next step, 20 waiting); a delivery the session
-// declared with Skill(entrega) is judged there even before its first edit.
+// declared with Skill(entrega) is judged there even before its first edit. A delivery is sent on step
+// after step until hecho.sh says 0 or 20, or the same step comes back STUCK times; the other checks
+// block once.
 // `run` is { fresh(kit, root) → spawnSync result, hecho(root, rama) → bin/lib/repo.mjs hecho() }.
 export function stopReason(input, transcript, run, delegated = "") {
-	if (input.stop_hook_active) return null;
+	const again = input.stop_hook_active === true;
 	const why = [];
 	const cwd = input.cwd || process.cwd();
 	const codeEdits = [...toolUses(transcript), ...toolUses(delegated)].filter(isCodeEdit);
@@ -344,11 +460,17 @@ export function stopReason(input, transcript, run, delegated = "") {
 		const verdict = on("ENTREGA") && !LANDING.test(rama) ? run.hecho(root, rama) : null;
 		if (verdict) {
 			judged = true;
-			if (verdict.estado === "esperando") wake(input, root, rama, verdict.linea);
-			else if (verdict.estado === "siguiente") why.push(`entrega (${rama}): ${verdict.linea}\nDo that step now; .agents/autoridad.yml says which actions are already yours.`);
-			else if (verdict.estado === "error") why.push(`entrega (${rama}): .agents/hecho.sh exited ${verdict.status}: ${verdict.linea}`);
+			if (verdict.estado === "esperando") {
+				if (process.env.ORCA_TERMINAL_HANDLE) wake(input, root, rama, verdict.linea);
+				else if (!waiting(input) && !again)
+					why.push(`entrega (${rama}): ${verdict.linea}\nStart \`esperar ${verdict.linea.replace(/^esperando:\s*/, "").split(/\s+/).slice(0, 2).join(" ")}\` with run_in_background, then end the turn: you are woken when it settles.`);
+			} else if (verdict.estado === "siguiente") {
+				if (repeated(input, verdict.linea) <= STUCK) why.push(`entrega (${rama}): ${verdict.linea}\nDo that step now; .agents/autoridad.yml says which actions are already yours.`);
+				else problema({ tipo: "atascado", root, rama, texto: verdict.linea });
+			} else if (verdict.estado === "error" && !again) why.push(`entrega (${rama}): .agents/hecho.sh exited ${verdict.status}: ${verdict.linea}`);
 			continue;
 		}
+		if (again) continue;
 		const kit = join(root, ".agents", "verify");
 		if (!on("VERIFY") || !existsSync(join(kit, "fresh.sh"))) continue;
 		const contract = join(kit, "contract.md");
@@ -364,9 +486,11 @@ export function stopReason(input, transcript, run, delegated = "") {
 			why.push(`verify-before-done (${root}): this session is delivering a change there and ${root}/.agents/verify/contract.md does not exist. Write it with Skill(contrato), observe each item, then gate.`);
 		}
 	}
+	if (again) return why.length ? why.join("\n\n") : null;
 	if (on("VERIFY") && !judged && unverifiedEdit(transcript))
 		why.push("verify-before-done: code was edited after the last command that could have checked it. Run the check your task type's row names (repro, test, E2E, build, dry-run) and read its output, or say plainly why none applies.");
-	if (on("UNTANGLE") && toolUses(transcript).some(isCodeEdit) && !loadedSkills(transcript).some((n) => n === "untangle-codebase" || n.endsWith(":untangle-codebase")))
+	const exempt = roots.size > 0 && [...roots].every((r) => contractClass(r) === "trivial");
+	if (on("UNTANGLE") && !exempt && toolUses(transcript).some(isCodeEdit) && !loadedSkills(transcript).some((n) => n === "untangle-codebase" || n.endsWith(":untangle-codebase")))
 		why.push("untangle: this session edited code and has not run the anti-slop pass. Load Skill(untangle-codebase) and run it on your change: fix the hidden links, needless links, surplus and special cases it finds, rerun your check, and report each finding.");
 	return why.length ? why.join("\n\n") : null;
 }
@@ -390,6 +514,9 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
 		if (input && process.env.HARNESS !== "off") EVENTS[process.argv[2]]?.(input);
 	} catch (e) {
 		if (process.env.HARNESS_DEBUG) process.stderr.write(`harness: ${e.stack}\n`);
+		try {
+			problema({ tipo: "hook", texto: `${process.argv[2]}: ${e.message}` });
+		} catch {}
 	}
 	process.exit(0);
 }

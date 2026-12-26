@@ -45,7 +45,7 @@ done
 
 node "$REPO/machine/settings.mjs"
 
-# systemd --user timers: despertador resumes sessions waiting on CI, a release, a lease or a gate;
+# systemd --user timers: despertador resumes Orca sessions waiting on CI, a release, a lease or a gate;
 # sesiones writes the nightly metrics against the harness targets.
 UNITS="$HOME/.config/systemd/user"
 METRICS="$HOME/.local/share/claude-harness/metricas"

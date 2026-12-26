@@ -143,10 +143,11 @@ fi
 step "harness"
 bash "$REPO/install.sh"
 # The global instructions: this machine's own copy if the data partition carries one (it names
-# accounts and hosts, so it is not in this public repository), else the template.
+# accounts and hosts, so it is not in this public repository), else the template. Either one imports
+# the shared rules of machine/CLAUDE.global.md, which are written only there.
 if [[ ! -f "$HOME/.claude/CLAUDE.md" ]]; then
 	own="$DATA_MOUNT/_migracion/claude-config/CLAUDE.linux.md"
-	if [[ -f "$own" ]]; then cp "$own" "$HOME/.claude/CLAUDE.md"; else cp "$REPO/machine/CLAUDE.global.md" "$HOME/.claude/CLAUDE.md"; fi
+	if [[ -f "$own" ]]; then cp "$own" "$HOME/.claude/CLAUDE.md"; else cp "$REPO/machine/CLAUDE.machine.md" "$HOME/.claude/CLAUDE.md"; fi
 fi
 # The official marketplace, for the plugins a repository may still enable (the cycle itself is the
 # harness's skills, installed above).
