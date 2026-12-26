@@ -1,0 +1,11 @@
+# Every remote session runs here, so all of them together leave the machine usable: past MemoryHigh the
+# kernel slows them down, past MemoryMax it ends the largest one, and the desktop keeps its CPU share.
+[Unit]
+Description=Claude Code sessions
+
+[Slice]
+CPUWeight=50
+IOWeight=50
+MemoryHigh=65%
+MemoryMax=80%
+TasksMax=8000
