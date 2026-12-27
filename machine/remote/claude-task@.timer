@@ -1,0 +1,9 @@
+# The schedule is in claude-task@<name>.timer.d/schedule.conf, written by task.sh.
+[Unit]
+Description=Schedule of task %i
+
+[Timer]
+Persistent=true
+
+[Install]
+WantedBy=timers.target

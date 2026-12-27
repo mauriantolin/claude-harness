@@ -102,6 +102,9 @@ All sessions share `claude.slice`, which caps their memory and CPU so the machin
 timer runs `Skill(repaso)` there and delivers what it fixes. The person logs in and accepts the folder
 once (`cd ~/repos/<repo> && claude`); the service comes up on its own after that.
 
+`machine/remote/task.sh <name> <account> <directory> <OnCalendar> [flags] < prompt` puts any other prompt on a
+schedule (`claude-task@<name>`), with the timer off until the person's word turns it on.
+
 ## A new machine
 
 ```sh

@@ -1,0 +1,13 @@
+# claude-task@<name>: a prompt on a schedule, in a directory, with an account's sessions. task.sh writes
+# <name>.env, <name>.md (the prompt) and the schedule.
+[Unit]
+Description=Scheduled task %i
+After=network-online.target
+
+[Service]
+Type=oneshot
+Slice=claude.slice
+EnvironmentFile=%h/.config/claude-remote/tasks/%i.env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash -c 'cd "$TASK_DIR" && exec claude --permission-mode auto $TASK_FLAGS -p <"$HOME/.config/claude-remote/tasks/%i.md"'
+TimeoutStartSec=12h
