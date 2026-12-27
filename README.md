@@ -57,6 +57,7 @@ External skills a repository may lock are in [machine/skills.txt](machine/skills
 | `estado [dir]` | One JSON line: repo, branch, base, ahead/behind, dirty files, PR, CI, lease, contract, `hecho` |
 | `ci-wait <pr\|branch\|sha\|run-id>` | One blocking wait for CI: the newest run of each workflow on the head (an older draft or failed run never decides), waiting up to 3 min for a run that has not started; one line out, exit 0 green / 1 failed |
 | `esperar <ci\|release\|lease\|gate> <id>` | One blocking wait for what `hecho.sh` says it waits on, run in the background by a session outside Orca |
+| `juntar <pr\|branch>...` | Joins pull requests that are ready on one branch, so one E2E and one CI run cover them all; names the ones that conflict and stay out |
 | `despertador [--lista]` | Resumes the Orca sessions waiting on the same events (timer every 60 s) |
 | `problema ["<line>"]` | Records what got in a session's way and is not its task; without a line, lists the last 7 days |
 | `sesiones [--dias 7]` | Cost and wasted turns from the transcripts against the harness targets (timer at 05:30 into `~/.local/share/claude-harness/metricas/`) |

@@ -44,7 +44,13 @@ Wait with `ci-wait <pr>` in the background. Read a red check's log and fix its c
 
 ## 6. Land and observe
 
-Several branches ready at once land one at a time, in the order that avoids conflicts, each brought up to date with the base before its last CI run.
+Several pull requests ready at once land together, so the full E2E and the CI run once for all of them:
+
+1. On a new branch of the landing branch, in its own worktree, `juntar <pr>...` in dependency order. It merges each one and names what stayed out because it conflicts; that one is brought up to date on its own branch and joins the next time.
+2. Verify, gate and push that branch as one delivery. Its PR lists the ones it carries, and GitHub marks them merged when it lands.
+3. When the joined tree fails, find the pull request that causes it, make the branch again without it and land the rest.
+
+A pull request with a migration, or one that has to be reverted on its own, lands alone, brought up to date with the base before its last CI run.
 
 Where the repository has a lease (`.agents/lease`), take it before a rehearsal or a landing on the shared environment and release it after. Land with the repository's command: `hecho.sh` prints it (a promote, or the PR's auto-merge). Wait for the release the same way, then run the contract drivers against the landing environment and keep their artifacts.
 
