@@ -88,6 +88,19 @@ For AWS with IAM Identity Center, an `sso-session` named after the profile makes
 `aws sso login`. `NOMENCLATOR_PERFILES=~/.perfiles` makes Nomenclator's `pnpm perfil` read the same
 profiles.
 
+## Sessions from the Claude app
+
+`machine/remote/remote.sh <repo> <account>` serves `~/repos/<repo>` to the Claude app, desktop and phone,
+from this machine: `claude remote-control` as a user service, with the repository's own accounts in its
+environment. Every session gets a worktree of its own, from the integration branch and ready to push:
+the repository's `scripts/wt.mjs` makes it, or `worktree.mjs` where there is none. What only one
+repository needs goes in `~/.config/claude-remote/<repo>.local.env`: `WT_BASE=origin/<integration branch>`
+and `WT_PREFIX=<branch prefix>`, for example.
+
+All sessions share `claude.slice`, which caps their memory and CPU so the machine stays usable. A weekly
+timer runs `Skill(repaso)` there and delivers what it fixes. The person logs in and accepts the folder
+once (`cd ~/repos/<repo> && claude`); the service comes up on its own after that.
+
 ## A new machine
 
 ```sh

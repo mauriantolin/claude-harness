@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly upkeep of %i, Sundays before the week starts
+
+[Timer]
+OnCalendar=Sun 04:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
