@@ -10,7 +10,7 @@ dir="$HOME/.perfiles/$account"
 [[ -d "$HOME/repos/$repo/.git" ]] || { echo "no repository ~/repos/$repo" >&2; exit 1; }
 [[ -d "$dir" ]] || { echo "no account $dir" >&2; exit 1; }
 units="$HOME/.config/systemd/user" conf="$HOME/.config/claude-remote"
-mkdir -p "$units" "$conf"
+mkdir -p "$units" "$conf" "$HOME/repos/$repo/.claude"
 install -m 644 "$here"/*.slice "$here"/*.service "$here"/*.timer "$units/"
 cat >"$conf/$repo.env" <<E
 GH_CONFIG_DIR=$dir/gh
