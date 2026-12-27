@@ -8,6 +8,7 @@ Type=oneshot
 Slice=claude.slice
 WorkingDirectory=%h/repos/%i
 EnvironmentFile=%h/.config/claude-remote/%i.env
+EnvironmentFile=-%h/.config/claude-remote/%i.local.env
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/bin/bash -c 'exec claude --worktree "repaso-$(date +%%F)" --permission-mode auto -p "Run Skill(repaso) for this repository and deliver what it fixes."'
 TimeoutStartSec=6h

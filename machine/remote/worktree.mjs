@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // WorktreeCreate and WorktreeRemove for the sessions of remote.sh. Claude's own worktree starts from
 // the default branch and has no dependencies; a work branch starts from the integration branch and has
-// to be able to push. The repository's `scripts/wt.mjs <slug>` does that where it exists.
+// to be able to push. The repository's `scripts/wt.mjs <slug>` does that where it exists; elsewhere this
+// does, from WT_BASE (origin/<branch>, default origin/HEAD) on the branch WT_PREFIX<slug>.
 //   create: prints the worktree's path, everything else goes to stderr
 //   remove: only what is already on the remote; the rest stays for the person
 import { spawnSync } from "node:child_process";
@@ -16,14 +17,31 @@ const run = (cmd, args, cwd = root) => spawnSync(cmd, args, { cwd, encoding: "ut
 if (input.hook_event_name === "WorktreeCreate") {
 	const slug = String(input.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 	const main = run("git", ["worktree", "list", "--porcelain"]).stdout.split("\n")[0].slice("worktree ".length);
-	if (!existsSync(join(main, "scripts/wt.mjs"))) {
-		console.error(`${main} has no scripts/wt.mjs`);
-		process.exit(1);
+	const dir = join(process.env.WT_DIR || join(homedir(), "wt"), slug);
+	const step = (cmd, args, cwd = main) => {
+		const r = run(cmd, args, cwd);
+		process.stderr.write(r.stdout ?? "");
+		if (r.status !== 0) {
+			console.error(`${cmd} ${args.join(" ")} failed in ${cwd}`);
+			process.exit(1);
+		}
+		return r.stdout.trim();
+	};
+	if (existsSync(join(main, "scripts/wt.mjs"))) step("node", ["scripts/wt.mjs", slug]);
+	else {
+		const base = process.env.WT_BASE || step("git", ["rev-parse", "--abbrev-ref", "origin/HEAD"]);
+		const branch = `${process.env.WT_PREFIX ?? ""}${slug}`;
+		if (!existsSync(dir)) {
+			step("git", ["fetch", "--quiet", "origin", base.replace(/^origin\//, "")]);
+			const exists = run("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).status === 0;
+			step("git", ["worktree", "add", "-q", ...(exists ? [dir, branch] : ["--no-track", dir, "-b", branch, base])]);
+		} else if (step("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], dir) !== join(main, ".git")) {
+			console.error(`${dir} belongs to another repository`);
+			process.exit(1);
+		}
+		if (existsSync(join(dir, "pnpm-lock.yaml"))) step("pnpm", ["install", "--frozen-lockfile", "--prefer-offline"], dir);
 	}
-	const r = run("node", ["scripts/wt.mjs", slug], main);
-	process.stderr.write(r.stdout);
-	if (r.status !== 0) process.exit(1);
-	console.log(join(process.env.WT_DIR || join(homedir(), "wt"), slug));
+	console.log(dir);
 } else {
 	const dir = input.worktree_path;
 	const dirty = run("git", ["status", "--porcelain"], dir).stdout.trim();
