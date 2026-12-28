@@ -22,7 +22,7 @@
 //   12. a nested `heavy` inside a job deadlocks waiting for a slot its parent holds
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -120,7 +120,10 @@ test("the queue runs one job per slot, first come first served, and nested heavy
 		jobs.push(
 			new Promise((res) => spawn(HEAVY, ["bash", "-c", cmd], { env: { ...BASE, HEAVY_HOME: h } }).on("exit", res)),
 		);
-		await new Promise((r) => setTimeout(r, 120)); // arrival order
+		// Arrival order: the next job is spawned only once this one is in the queue (running or queued),
+		// since a fixed delay loses to a slow interpreter start on a loaded machine.
+		while (!existsSync(join(h, "log.jsonl")) || new Set(logOf(h).filter((e) => e.event !== "end").map((e) => e.pid)).size <= i)
+			await new Promise((r) => setTimeout(r, 20));
 	}
 	const codes = await Promise.all(jobs);
 	assert.deepEqual(codes, [0, 0, 0, 0]);
