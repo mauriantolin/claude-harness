@@ -2,7 +2,7 @@
 // despertador: resumes the Orca sessions that stopped to wait (a session outside Orca runs `esperar`
 // in the background instead). The Stop hook leaves one request per session
 // in ~/.local/state/claude-harness/despertar/<session>.json when a repository's hecho.sh says
-// `esperando: <ci|release|lease|gate> <id>`. Every minute (a systemd --user timer) this looks once
+// `esperando: <ci|release|lease|gate> <id>`. Each run (no timer installs it; run it by hand) this looks once
 // at each event, centrally, and when it settled types "seguí: …" into that session's Orca terminal.
 // No session polls; one process does it for all of them.
 //   despertador            one pass
