@@ -95,7 +95,8 @@ profiles.
 from this machine: `claude remote-control` as a user service, with the repository's own accounts in its
 environment. Every session gets a worktree of its own, from the integration branch and ready to push:
 the repository's `scripts/wt.mjs` makes it, or `worktree.mjs` where there is none. What only one
-repository needs goes in `~/.config/claude-remote/<repo>.local.env`: `WT_BASE=origin/<integration branch>`
+repository needs goes in `~/.config/claude-remote/<repo>.local.env`: `WT_BASE=origin/<integration branch>`,
+`CHROME_DEVICE_ID=<id>` for the browser signed in to its accounts (`list_connected_browsers` gives it)
 and `WT_PREFIX=<branch prefix>`, for example.
 
 All sessions share `claude.slice`, which caps their memory and CPU so the machine stays usable. A weekly
