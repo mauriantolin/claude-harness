@@ -65,7 +65,14 @@ const isCodeEdit = (u) => isEdit(u) && typeof editPath(u) === "string" && !DOC.t
 function session(input) {
 	const root = git(input.cwd || process.cwd(), "rev-parse", "--show-toplevel");
 	if (root) restoreSkills(root);
-	if (on("WORKFLOW")) out("SessionStart", { additionalContext: read(join(HERE, "workflow.md")).trim() });
+	if (on("WORKFLOW")) out("SessionStart", { additionalContext: read(join(HERE, "workflow.md")).trim() + browser() });
+}
+
+// A machine with one browser per account would make every session ask which one to use.
+function browser() {
+	const id = process.env.CHROME_DEVICE_ID ?? "";
+	if (!/^[0-9a-f-]{36}$/.test(id)) return "";
+	return `\n\n## Browser\n\nThe person already chose this repository's browser: before the first Claude in Chrome action call \`select_browser\` with deviceId \`${id}\`, without asking. Never use another connected browser: it is signed in to another account. If this one is not connected, say so and leave the browser step pending.`;
 }
 
 // skills-lock.json declares a repository's external skills; restore the missing ones.
