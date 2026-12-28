@@ -23,7 +23,7 @@ Each run of the suite writes its payloads, outputs and session streams to
 | PreToolUse (edits, shells, agents, questions) | `pre` | Refuses what [workflow.md](hooks/workflow.md) lists under "Refused before it runs", each with its alternative. An edit to a path in `.agents/routing.md`'s `routes` block gets its owner skill's SKILL.md handed over; it is refused only when that skill is not on disk. |
 | PreToolUse (Bash) | `heavy-gate/hook.sh` | Tests, type-checks and builds wait in `heavy` ([machine/heavy-gate](machine/heavy-gate/install.sh)). |
 | PostToolUse (edits) | `post` | The repository's own prettier (or shfmt) on the touched file. |
-| Stop | `stop` | Off the landing branches it asks the repository's `.agents/hecho.sh`: `0` done; `10` sends the session on to the next step, again and again, until the same step comes back three times (then it is recorded with `problema`); `20` lets it stop once something will wake it: `despertador` in Orca, the session's own background `esperar` elsewhere. The rest blocks once, with every reason together: code edited after the last command that could check it; code edited without the anti-slop pass (a `trivial` contract is exempt); a contract whose surface this session touched with `fresh.sh` failing. |
+| Stop | `stop` | Off the landing branches it asks the repository's `.agents/hecho.sh`: `0` done; `10` sends the session on to the next step, again and again, until the same step comes back three times (then it is recorded with `problema`); `20` lets it stop once something will wake it: `despertador` in Orca (run it by hand), the session's own background `esperar` elsewhere. The rest blocks once, with every reason together: code edited after the last command that could check it; code edited without the anti-slop pass (a `trivial` contract is exempt); a contract whose surface this session touched with `fresh.sh` failing. |
 
 `HARNESS=off` turns all of it off; `HARNESS_<WORKFLOW|ROUTE|SECRETS|IMMUTABLE|BASHWRITE|POLL|ATTRIBUTION|ACCOUNTS|DISCARD|SUBAGENTS|ASK|FORMAT|VERIFY|ENTREGA|UNTANGLE>=off` one part.
 The hooks are guard rails for the agent, not a sandbox: a script that runs a refused command is not seen.
@@ -58,7 +58,7 @@ External skills a repository may lock are in [machine/skills.txt](machine/skills
 | `ci-wait <pr\|branch\|sha\|run-id>` | One blocking wait for CI: the newest run of each workflow on the head (an older draft or failed run never decides), waiting up to 3 min for a run that has not started; one line out, exit 0 green / 1 failed |
 | `esperar <ci\|release\|lease\|gate> <id>` | One blocking wait for what `hecho.sh` says it waits on, run in the background by a session outside Orca |
 | `juntar <pr\|branch>...` | Joins pull requests that are ready on one branch, so one E2E and one CI run cover them all; names the ones that conflict and stay out |
-| `despertador [--lista]` | Resumes the Orca sessions waiting on the same events (timer every 60 s) |
+| `despertador [--lista]` | Resumes the Orca sessions waiting on the same events, one pass per run (no timer installs it) |
 | `problema ["<line>"]` | Records what got in a session's way and is not its task; without a line, lists the last 7 days |
 | `sesiones [--dias 7]` | Cost and wasted turns from the transcripts against the harness targets (timer at 05:30 into `~/.local/share/claude-harness/metricas/`) |
 

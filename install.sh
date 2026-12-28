@@ -45,8 +45,7 @@ done
 
 node "$REPO/machine/settings.mjs"
 
-# systemd --user timers: despertador resumes Orca sessions waiting on CI, a release, a lease or a gate;
-# sesiones writes the nightly metrics against the harness targets.
+# systemd --user timer: sesiones writes the nightly metrics against the harness targets.
 UNITS="$HOME/.config/systemd/user"
 METRICS="$HOME/.local/share/claude-harness/metricas"
 mkdir -p "$UNITS" "$METRICS"
@@ -54,9 +53,11 @@ unit() { # name, ExecStart, OnCalendar or OnUnitActiveSec line
 	printf '[Unit]\nDescription=claude-harness %s\n\n[Service]\nType=oneshot\nExecStart=%s\n' "$1" "$2" >"$UNITS/harness-$1.service"
 	printf '[Unit]\nDescription=claude-harness %s\n\n[Timer]\n%s\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n' "$1" "$3" >"$UNITS/harness-$1.timer"
 }
-unit despertador "$BIN/despertador" $'OnBootSec=2min\nOnUnitActiveSec=60s'
+# despertador lost its timer with Orca off; machines installed before that still have the units.
+systemctl --user disable --now harness-despertador.timer >/dev/null 2>&1 || true
+rm -f "$UNITS"/harness-despertador.{service,timer}
 unit sesiones "/bin/bash -c '$BIN/sesiones --dias 7 --out $METRICS/\$(date +%%F).md'" 'OnCalendar=*-*-* 05:30'
 if systemctl --user daemon-reload 2>/dev/null; then
-	systemctl --user enable --now harness-despertador.timer harness-sesiones.timer >/dev/null
-	echo "timer  harness-despertador (60 s), harness-sesiones (05:30)"
+	systemctl --user enable --now harness-sesiones.timer >/dev/null
+	echo "timer  harness-sesiones (05:30)"
 fi
