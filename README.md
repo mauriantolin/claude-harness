@@ -84,10 +84,14 @@ perfil <name> -- <command...>   # run with the profile's sessions
 perfil <name> git               # this clone authenticates with the profile's gh
 ```
 
-A key in the profile's `claves.env` (`NEON_API_KEY`, `VERCEL_TOKEN`) counts as the service's session.
+A key in the profile's `claves.env` (`NEON_API_KEY`, `VERCEL_TOKEN`) counts as the service's session while the service accepts it.
 For AWS with IAM Identity Center, an `sso-session` named after the profile makes `login aws` run
 `aws sso login`. `NOMENCLATOR_PERFILES=~/.perfiles` makes Nomenclator's `pnpm perfil` read the same
 profiles.
+
+`~/.perfiles/<name>/navegador` holds the deviceId of the browser signed in to that account
+(`list_connected_browsers` gives it). Every session starts with its repository's account (the one
+`perfil <name> git` set in the clone), the state of that account's logins, and that browser.
 
 ## Sessions from the Claude app
 
@@ -96,8 +100,7 @@ from this machine: `claude remote-control` as a user service, with the repositor
 environment. Every session gets a worktree of its own, from the integration branch and ready to push:
 the repository's `scripts/wt.mjs` makes it, or `worktree.mjs` where there is none. What only one
 repository needs goes in `~/.config/claude-remote/<repo>.local.env`: `WT_BASE=origin/<integration branch>`,
-`CHROME_DEVICE_ID=<id>` for the browser signed in to its accounts (`list_connected_browsers` gives it)
-and `WT_PREFIX=<branch prefix>`, for example.
+`WT_PREFIX=<branch prefix>`, or `CHROME_DEVICE_ID=<id>` for a folder with no account of its own.
 
 All sessions share `claude.slice`, which caps their memory and CPU so the machine stays usable. A weekly
 timer runs `Skill(repaso)` there and delivers what it fixes. The person logs in and accepts the folder

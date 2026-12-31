@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
  * - a name with `..` or `/` writes outside the profiles root;
  * - a shim finds itself as the real binary and calls itself in a loop;
  * - an argument with spaces arrives split;
+ * - estado reports a revoked key as usable, or waits for ever for a CLI that hangs;
  * - git in a clone keeps using the machine's credential helper instead of the profile's gh.
  */
 const SCRIPT = fileURLToPath(new URL("./perfil.mjs", import.meta.url));
@@ -148,6 +149,21 @@ process.stdout.write(execSync("vercel env ls", { encoding: "utf8" }));`,
 		const l = perfil(["nuevo", "login", "aws"], {}, soloFalsos);
 		assert.equal(l.code, 127);
 		assert.match(l.err, /falta la CLI de aws\. Instalar: \S+/);
+	});
+
+	test("estado tries a key instead of trusting it, and does not wait for a CLI that hangs", () => {
+		const roto = join(base, "roto");
+		mkdirSync(roto);
+		for (const b of ["vercel", "gh"]) falso(b, roto);
+		writeFileSync(join(roto, "vercel.js"), "process.exit(1)");
+		writeFileSync(join(roto, "gh.js"), "setTimeout(() => {}, 60_000)");
+		mkdirSync(join(raiz, "vencido"), { recursive: true });
+		writeFileSync(join(raiz, "vencido", "claves.env"), "VERCEL_TOKEN=revocada\nNEON_API_KEY=buena\n");
+		const e = perfil(["vencido", "estado"], {}, [roto, bin, dirname(process.execPath)].join(delimiter));
+		assert.equal(e.code, 0);
+		assert.match(e.out, /vercel\s+clave VERCEL_TOKEN rechazada\s+-> .*claves\.env/);
+		assert.match(e.out, /neon\s+clave NEON_API_KEY valida/);
+		assert.match(e.out, /gh\s+no respondio/);
 	});
 
 	test("an argument with spaces arrives whole", () => {

@@ -11,7 +11,7 @@
 // a `claves.env` for the services used with a key. Nothing is stored in the global config, so two
 // profiles (or two agent sessions on different profiles) share a machine without stepping on each
 // other. Generalized from Nomenclator's `pnpm perfil`; the interface is the same.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, extname, join, resolve } from "node:path";
@@ -59,7 +59,9 @@ export const SERVICIOS = {
 		tokens: ["NEON_API_KEY"],
 		login: ["neon", "auth"],
 		aviso: "Neon",
-		// `neon me` without a session opens the login in the browser: the state is read from the file.
+		// Without a session neon opens the login in the browser: `estado` only tries a key, and a login's
+		// state is read from the file. Not `neon me`: it refuses an organization's key.
+		estado: ["neon", "projects", "list"],
 		sesion: (dir) => existsSync(join(dir, "neon", "credentials.json")),
 		bin: "neon",
 		instalar: "npm install -g neonctl@4.13.0",
@@ -225,49 +227,58 @@ const comillasWin = (a) => {
 	return /[\s^&|<>()!]/.test(a) || a === "" ? `"${a}"` : a;
 };
 
-/** Runs `comando` with its output visible. Returns the exit code. */
-function correr(nombre, [bin, ...args], { silencioso = false } = {}) {
-	const env = entorno(nombre);
+/** What to spawn for `comando` in `env`: null when its binary is not on that PATH. */
+function preparar([bin, ...args], env) {
 	const real = buscar(bin, env.PATH, null);
-	if (!real) {
-		if (!silencioso) process.stderr.write(`perfil: ${bin} no esta en el PATH\n`);
-		return silencioso ? { code: 127, out: "" } : 127;
-	}
-	const stdio = silencioso ? ["ignore", "pipe", "pipe"] : "inherit";
+	if (!real) return null;
 	// A .cmd does not run without a shell (CVE-2024-27980); the cmd.exe line is built by hand.
-	const r = /\.(cmd|bat)$/i.test(real)
-		? spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${[real, ...args].map(comillasWin).join(" ")}"`], {
-				env,
-				stdio,
-				windowsVerbatimArguments: true,
-				encoding: "utf8",
-			})
-		: spawnSync(real, args, { env, stdio, encoding: "utf8" });
-	if (r.error) throw r.error;
-	return silencioso ? { code: r.status, out: r.stdout ?? "" } : (r.status ?? 1);
+	return /\.(cmd|bat)$/i.test(real)
+		? [process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${[real, ...args].map(comillasWin).join(" ")}"`], { env, windowsVerbatimArguments: true }]
+		: [real, args, { env }];
 }
 
-function estado(nombre) {
-	const dir = directorio(nombre);
+/** Runs `comando` with its output visible. Returns the exit code. */
+function correr(nombre, comando) {
+	const p = preparar(comando, entorno(nombre));
+	if (!p) {
+		process.stderr.write(`perfil: ${comando[0]} no esta en el PATH\n`);
+		return 127;
+	}
+	const r = spawnSync(p[0], p[1], { ...p[2], stdio: "inherit" });
+	if (r.error) throw r.error;
+	return r.status ?? 1;
+}
+
+/** Whether `comando` succeeds in `env`: true, false, or null when it does not end in time. */
+const responde = (comando, env) =>
+	new Promise((fin) => {
+		const [bin, args, opciones] = preparar(comando, env);
+		spawn(bin, args, { ...opciones, stdio: "ignore", timeout: 10_000, killSignal: "SIGKILL" })
+			.on("error", () => fin(false))
+			.on("exit", (code) => fin(code === null ? null : code === 0));
+	});
+
+/** A service's state in the profile and, when it cannot be used, the step that fixes it. */
+async function estadoDe(nombre, id, env) {
+	const s = SERVICIOS[id];
+	const dir = env.PERFIL_DIR;
 	const cl = claves(dir);
-	console.log(`perfil ${nombre}  (${dir})`);
-	const path = process.env.PATH ?? "";
-	for (const [id, s] of Object.entries(SERVICIOS)) {
-		let detalle, paso;
-		if (s.clave) {
-			detalle = cl[s.clave] ? `clave ${s.clave} cargada` : `sin ${s.clave}`;
-			if (!cl[s.clave]) paso = `perfil ${nombre} login ${id}  (la clave: ${s.clave_de})`;
-		} else if (!buscar(s.bin, path, join(dir, "bin"))) {
-			detalle = "CLI no instalada";
-			paso = `instalar: ${s.instalar}; despues: perfil ${nombre} login ${id}`;
-		} else if ((s.tokens ?? []).some((t) => cl[t])) {
-			// A key in `claves.env` does not expire or rotate, so it wins over the login's session.
-			detalle = `clave ${s.tokens.find((t) => cl[t])} cargada`;
-		} else {
-			const con = s.sesion ? s.sesion(dir) : correr(nombre, s.estado, { silencioso: true }).code === 0;
-			detalle = con ? "con sesion" : "sin sesion";
-			if (!con) paso = `perfil ${nombre} login ${id}`;
-		}
+	const entrar = `perfil ${nombre} login ${id}`;
+	if (s.clave) return cl[s.clave] ? [`clave ${s.clave} cargada, sin probar`] : [`sin ${s.clave}`, `${entrar}  (la clave: ${s.clave_de})`];
+	if (!buscar(s.bin, process.env.PATH ?? "", join(dir, "bin"))) return ["CLI no instalada", `instalar: ${s.instalar}; despues: ${entrar}`];
+	// A key in `claves.env` wins over the login's session.
+	const token = s.tokens.find((t) => cl[t]);
+	const con = !token && s.sesion ? s.sesion(dir) : await responde(s.estado, env);
+	if (con === null) return ["no respondio a tiempo"];
+	if (token) return con ? [`clave ${token} valida`] : [`clave ${token} rechazada`, `renovarla en ${join(dir, "claves.env")}`];
+	return con ? ["con sesion"] : ["sin sesion", entrar];
+}
+
+async function estado(nombre) {
+	const env = entorno(nombre);
+	console.log(`perfil ${nombre}  (${env.PERFIL_DIR})`);
+	const filas = await Promise.all(Object.keys(SERVICIOS).map(async (id) => [id, ...(await estadoDe(nombre, id, env))]));
+	for (const [id, detalle, paso] of filas) {
 		console.log(`  ${id.padEnd(9)} ${detalle}`);
 		if (paso) console.log(`  ${"".padEnd(9)} -> ${paso}`);
 	}
@@ -356,5 +367,5 @@ function principal(argv) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === SCRIPT) {
-	process.exit(principal(process.argv.slice(2)));
+	process.exit(await principal(process.argv.slice(2)));
 }
