@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync,
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { git, hecho } from "../bin/lib/repo.mjs";
+import { git, hecho, perfilOf } from "../bin/lib/repo.mjs";
 import { problema, STATE } from "../bin/lib/state.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -61,18 +61,33 @@ const isEdit = (u) => EDIT_TOOLS.has(u.name);
 const editPath = (u) => u.input.file_path ?? u.input.notebook_path;
 const isCodeEdit = (u) => isEdit(u) && typeof editPath(u) === "string" && !DOC.test(editPath(u));
 
-// ---- session: the workflow and the repository's locked skills.
+// ---- session: the workflow, the repository's locked skills, and its account's logins and browser.
 function session(input) {
 	const root = git(input.cwd || process.cwd(), "rev-parse", "--show-toplevel");
 	if (root) restoreSkills(root);
-	if (on("WORKFLOW")) out("SessionStart", { additionalContext: read(join(HERE, "workflow.md")).trim() + browser() });
+	if (!on("WORKFLOW")) return;
+	const account = root && perfilOf(root);
+	out("SessionStart", { additionalContext: read(join(HERE, "workflow.md")).trim() + logins(account) + browser(account) });
 }
 
-// A machine with one browser per account would make every session ask which one to use.
-function browser() {
-	const id = process.env.CHROME_DEVICE_ID ?? "";
+// The logins of the repository's account, tried now, so a session knows what it can use before it needs it.
+function logins(account) {
+	if (!account) return "";
+	const r = spawnSync("node", [join(HERE, "../bin/perfil.mjs"), account, "estado"], { encoding: "utf8", timeout: 30_000 });
+	if (r.status !== 0) return "";
+	return `\n\n## CLI logins\n\nThis repository's account is \`${account}\`: run its CLIs as \`perfil ${account} -- <command>\`. Checked now:\n\n\`\`\`\n${r.stdout.trim()}\n\`\`\``;
+}
+
+// A machine with one browser per account would make every session ask which one to use, or act in the
+// wrong one. The account's is in its profile; CHROME_DEVICE_ID is for a folder that has no account.
+function browser(account) {
+	const profiles = process.env.PERFILES_DIR || join(homedir(), ".perfiles");
+	const names = existsSync(profiles) ? readdirSync(profiles) : [];
+	const known = new Map(names.map((p) => [p, read(join(profiles, p, "navegador")).trim()]).filter(([, id]) => id));
+	const id = known.get(account) ?? process.env.CHROME_DEVICE_ID ?? "";
 	if (!/^[0-9a-f-]{36}$/.test(id)) return "";
-	return `\n\n## Browser\n\nThe person already chose this repository's browser: before the first Claude in Chrome action call \`select_browser\` with deviceId \`${id}\`, without asking. Never use another connected browser: it is signed in to another account. If this one is not connected, say so and leave the browser step pending.`;
+	const others = [...known].filter(([, other]) => other !== id).map(([p, other]) => `${p} \`${other}\``);
+	return `\n\n## Browser\n\nThe person already chose this repository's browser: before the first Claude in Chrome action call \`select_browser\` with deviceId \`${id}\`, without asking. The others are signed in to other accounts${others.length ? ` (${others.join(", ")})` : ""}: use one only when the person's request names that account, then select this one again. If this one is not connected, say so at once and leave only the browser step pending.`;
 }
 
 // skills-lock.json declares a repository's external skills; restore the missing ones.
